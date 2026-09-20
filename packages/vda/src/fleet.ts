@@ -166,6 +166,8 @@ export class Fleet {
   private readonly activeOrders = new Map<string, ActiveOrder>();
   private readonly pathLockers = new Map<string, PathLocker>();
   private readonly cancelled = new Set<string>();
+  /** Tour-ending action failure reasons, consumed by onOrderProcessed. */
+  private readonly actionFailed = new Map<string, string>();
   private readonly history: OrderHistory[] = [];
   private readonly maxEntries: number;
   private readonly maxAgeMs: number | undefined;
@@ -439,15 +441,56 @@ export class Fleet {
             this.emit();
           }
         },
+        onActionStateChanged: (
+          actionState: { actionStatus: ActionStatus },
+          error: unknown,
+          action: { actionType?: string; blockingType?: BlockingType },
+        ) => {
+          // A failed blocking action does NOT stop the AGV by itself — the
+          // controller keeps working the order. End the tour explicitly so
+          // a failed pick/drop fails the dispatch instead of driving on.
+          // SOFT/NONE failures are deliberately ignored: they opted out of
+          // gating the tour.
+          if (actionState.actionStatus !== ActionStatus.Failed) return;
+          if (action?.blockingType !== BlockingType.Hard) return;
+          const description =
+            typeof error === "object" && error !== null && "errorDescription" in error
+              ? String((error as { errorDescription: unknown }).errorDescription)
+              : `action "${action?.actionType ?? "unknown"}" failed`;
+          void this.failActiveOrder(agvId, serial, description);
+        },
         onOrderProcessed: (error: unknown, _cancelled: boolean, active: boolean) => {
           if (active) return;
           this.pathLockers.delete(serial);
+          const actionReason = this.actionFailed.get(serial);
+          this.actionFailed.delete(serial);
+          if (actionReason !== undefined) {
+            // The tour was cancelled because a blocking action failed: the
+            // operator didn't stop this robot, so it records as failed.
+            this.cancelled.delete(serial);
+            this.activeOrders.delete(serial);
+            finish("failed", actionReason);
+            // Release here rather than leaving it to cancel(), which only
+            // clears once the AGV confirms the cancelOrder. onOrderDone
+            // below dispatches the next tour synchronously, and a clear
+            // after that unlocks this path by robot name — taking the new
+            // tour's locks, and its replay closure, with it.
+            granting.clearAllPathLocks();
+            this.emit();
+            this.emitDone(serial, "failed");
+            this.emitOrders();
+            reject(new Error(actionReason));
+            return;
+          }
           if (this.cancelled.has(serial)) {
             this.cancelled.delete(serial);
             this.activeOrders.delete(serial);
             finish("cancelled");
-            this.emitOrders();
+            // Same as the failed branch: onOrders below can pump the next
+            // tour, and cancel() then skips its clear for that tour's sake.
+            granting.clearAllPathLocks();
             this.emit();
+            this.emitOrders();
             reject(new Error(`order cancelled for robot "${serial}"`));
             return;
           }
@@ -499,6 +542,23 @@ export class Fleet {
   }
 
   /**
+   * Stop a tour whose blocking action failed. Cancels the order like an
+   * operator stop, but the end records as failed with the action's reason
+   * (see onOrderProcessed). Late arrivals — after the order already ended —
+   * are ignored.
+   */
+  private async failActiveOrder(agvId: AgvId, serial: string, reason: string): Promise<void> {
+    if (!this.activeOrders.has(serial) || this.actionFailed.has(serial)) return;
+    this.actionFailed.set(serial, reason);
+    try {
+      await this.cancel(agvId);
+    } catch {
+      // The order may have ended under us; onOrderProcessed still picks up
+      // the recorded reason if it hasn't run yet.
+    }
+  }
+
+  /**
    * Cancel the active order via the VDA cancelOrder action. The AGV
    * stops, all path locks release, and the in-flight dispatch rejects.
    * Throws when the robot has no active order.
@@ -538,6 +598,14 @@ export class Fleet {
       this.cancelled.delete(serial);
       throw error;
     }
-    granting.clearAllPathLocks();
+    // Not once a replacement tour is live: locks carry only the robot's
+    // name, so clearing this path would take the nodes that tour just
+    // locked. It released its own path as it ended (see onOrderProcessed);
+    // with no replacement, clearing again is harmless and covers a
+    // traversal that landed after that.
+    const current = this.pathLockers.get(serial);
+    if (current === undefined || current === granting) {
+      granting.clearAllPathLocks();
+    }
   }
 }
