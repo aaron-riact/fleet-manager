@@ -18,6 +18,7 @@ import { dropAttachments, pickAttachments, stationDock } from "./trolley/attachm
 import { DEFAULT_TROLLEY_SEED, TrolleyWorld } from "./trolley/world";
 import { trolleyMarkers } from "./trolley/markers";
 import { manualTour } from "./trolley/tour";
+import type { MotionStyle } from "./trolley/maneuver";
 import { SITES, selectInitialSite } from "./sites";
 import { buildLocks } from "@fleet-manager/core";
 import type { DemandCounts, LockSnapshot, Site, TaskView } from "@fleet-manager/core";
@@ -74,6 +75,12 @@ function DirectorWorld({ siteName, onNavigate }: { siteName: string; onNavigate:
 
   const fleetRef = useRef<DemoFleet | null>(null);
   const worldRef = useRef<TrolleyWorld | null>(null);
+  // How each robot drives onto a trolley slot, chosen per robot below. The
+  // adapter asks at the start of every maneuver, so a change applies from
+  // the next pick or drop.
+  const [motionStyles, setMotionStyles] = useState<Record<string, MotionStyle>>({});
+  const motionStylesRef = useRef(motionStyles);
+  motionStylesRef.current = motionStyles;
   const svcRef = useRef<Fleet | null>(null);
   const locksModel = useMemo(() => buildLocks(site as Site), []);
   const posesRef = useRef<Record<string, RobotPose>>({});
@@ -373,7 +380,7 @@ function DirectorWorld({ siteName, onNavigate }: { siteName: string; onNavigate:
           { manufacturer: MANUFACTURER, serialNumber: names[1]!, x: spots[1]?.x ?? 0, y: spots[1]?.y ?? 0 },
         ],
         adapterType: TrolleyAdapter,
-        adapterOptions: { world },
+        adapterOptions: { world, motionStyle: (serial: string) => motionStylesRef.current[serial] ?? "pivot" },
       });
       if (cancelled) {
         await fleet.stop();
@@ -626,6 +633,15 @@ function DirectorWorld({ siteName, onNavigate }: { siteName: string; onNavigate:
                   </span>
                   <button onClick={() => void driveLoop(s)}>drive loop</button>
                   <button onClick={() => void drop(s)}>remove</button>
+                  <select
+                    aria-label={`${s} motion style`}
+                    title="How the robot drives onto a trolley slot"
+                    value={motionStyles[s] ?? "pivot"}
+                    onChange={(e) => setMotionStyles((prev) => ({ ...prev, [s]: e.target.value as MotionStyle }))}
+                  >
+                    <option value="pivot">pivot</option>
+                    <option value="curve">curve</option>
+                  </select>
                 </div>
                 {robotStatus[s] && (
                   <div style={{ fontSize: "0.75rem", color: "#8b949e", margin: "-0.1rem 0 0.25rem 0" }}>

@@ -218,6 +218,34 @@ describe("trolley pick and drop", () => {
     }
   }, 120_000);
 
+  test("the adapter asks each robot's motion style when a maneuver starts", async () => {
+    const world = new TrolleyWorld();
+    world.seed("bay", "trolley-1", 0);
+    const asked: string[] = [];
+    const fleet = await bootFleet({
+      robots: [{ manufacturer: maker, serialNumber: "t3", x: 0, y: 0 }],
+      adapterType: TrolleyAdapter,
+      adapterOptions: {
+        world,
+        motionStyle: (serial: string) => {
+          asked.push(serial);
+          return "curve";
+        },
+      },
+    });
+    try {
+      const svc = new Fleet(fleet.master, buildLocks(site), {});
+      await svc.dispatch({ manufacturer: maker, serialNumber: "t3" }, [
+        { nodeId: "a", x: 0, y: 0 },
+        { nodeId: "b", x: 4, y: 0, actions: pickAttachments(site, "bay") },
+      ]);
+      expect(asked).toEqual(["t3"]);
+      expect(world.carrierOf("trolley-1")).toBe("t3");
+    } finally {
+      await fleet.stop();
+    }
+  }, 60_000);
+
   test("pick at an empty station fails the order instead of driving on", async () => {
     const world = new TrolleyWorld();
     const fleet = await bootFleet({
