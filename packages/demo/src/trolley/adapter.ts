@@ -350,6 +350,7 @@ export class TrolleyAdapter extends VirtualAgvAdapter {
     this.stopDriver(actionId);
     const start = { ...this.vehicleState.position };
     const station = str(p["station"]);
+    const serial = this.controller.agvId.serialNumber ?? "unknown";
     const trolleyTheta = num(p["trolleyTheta"]);
     if (station !== undefined && trolleyTheta !== undefined) this.dropThetas.set(station, trolleyTheta);
     this.startDriving(0, 0, true);
@@ -362,6 +363,10 @@ export class TrolleyAdapter extends VirtualAgvAdapter {
         return;
       }
       i += 1;
+      // standing still to lift or lower: the map shows it
+      if (station !== undefined) {
+        this.world.setWork(serial, tick.activity === undefined ? undefined : { activity: tick.activity, station });
+      }
       // Load events happen in place, at the slot, after the robot has
       // stood still mounting or unmounting.
       if (tick.event === "attach") {
@@ -402,6 +407,7 @@ export class TrolleyAdapter extends VirtualAgvAdapter {
     if (timer === undefined) return;
     clearInterval(timer);
     this.drivers.delete(actionId);
+    this.world.setWork(this.controller.agvId.serialNumber ?? "unknown", undefined);
     try {
       this.stopDriving(true);
     } catch {

@@ -21,9 +21,27 @@ export interface TrolleyPose {
  * attachments builder only reads site geometry. Stations are
  * site-location ids; carriers are robot serial numbers.
  */
+/** A robot standing still to lift or lower the trolley at a station. */
+export interface TrolleyWork {
+  activity: "mounting" | "unmounting";
+  station: string;
+}
+
 export class TrolleyWorld {
   private readonly atStation = new Map<string, TrolleyPose>();
   private readonly onRobot = new Map<string, { carrier: string; theta: number }>();
+  private readonly working = new Map<string, TrolleyWork>();
+
+  /** Mark a robot as mounting or unmounting at a station; undefined clears it. */
+  setWork(carrier: string, work: TrolleyWork | undefined): void {
+    if (work === undefined) this.working.delete(carrier);
+    else this.working.set(carrier, work);
+  }
+
+  /** Robots mounting or unmounting right now, by serial number. */
+  work(): Array<{ carrier: string } & TrolleyWork> {
+    return [...this.working.entries()].map(([carrier, work]) => ({ carrier, ...work }));
+  }
 
   /** Park a trolley at a station (seed layout or after a drop elsewhere). */
   seed(station: string, trolleyId: string, theta = 0): void {

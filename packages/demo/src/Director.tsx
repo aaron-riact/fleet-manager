@@ -12,11 +12,11 @@ import { App, hashFor, parseHash } from "@fleet-manager/ui";
 import { createMemoryBackend } from "./memoryBackend";
 import type { MemoryBackend } from "./memoryBackend";
 import { defaultActionLabel } from "@fleet-manager/ui";
-import type { MapMarker } from "@fleet-manager/ui";
 import { selectAutoParkTarget } from "./autoPark";
 import { TrolleyAdapter } from "./trolley/adapter";
 import { dropAttachments, pickAttachments, stationDock, stationEntry } from "./trolley/attachments";
 import { DEFAULT_TROLLEY_SEED, TrolleyWorld } from "./trolley/world";
+import { trolleyMarkers } from "./trolley/markers";
 import { SITES, selectInitialSite } from "./sites";
 import { buildLocks } from "@fleet-manager/core";
 import type { DemandCounts, LockSnapshot, Site, TaskView } from "@fleet-manager/core";
@@ -350,29 +350,7 @@ function DirectorWorld({ siteName, onNavigate }: { siteName: string; onNavigate:
   // The map draws them; only this module knows what they are.
   const markers = useMemo(() => {
     const world = worldRef.current;
-    if (!world) return [];
-    const out: MapMarker[] = [];
-    for (const station of world.stations()) {
-      const trolley = world.trolleyAt(station);
-      const dock = stationDock(site as Site, station);
-      if (!trolley || !dock) continue;
-      out.push({ id: `trolley-${trolley}`, x: dock.x, y: dock.y, label: trolley, theta: dock.theta });
-    }
-    for (const { trolleyId, carrier } of world.aboard()) {
-      const pose = poses[carrier];
-      if (!pose || !Number.isFinite(pose.x) || !Number.isFinite(pose.y)) continue;
-      // Aboard, the trolley rides the robot: same fix, same heading, so
-      // the rectangle visibly turns with it (and its orientation can be
-      // judged while moving, not just while parked).
-      out.push({
-        id: `trolley-${trolleyId}`,
-        x: pose.x,
-        y: pose.y,
-        label: trolleyId,
-        ...(Number.isFinite(pose.theta) ? { theta: pose.theta } : {}),
-      });
-    }
-    return out;
+    return world ? trolleyMarkers(world, site as Site, poses, Date.now()) : [];
   }, [poses, site]);
 
   const resolveActionLabel = useMemo(
