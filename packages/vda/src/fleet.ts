@@ -170,6 +170,12 @@ export class Fleet {
   private readonly actionFailed = new Map<string, string>();
   /** Robots driving a park order: busy, but not an active (locked) order. */
   private readonly parking = new Set<string>();
+  /** The promise of each free-drive park, to wait on when new work replaces it. */
+  private readonly parkRides = new Map<string, Promise<void>>();
+  /** Robots whose active locked tour only takes them to a parking spot, by order. */
+  private readonly parkTours = new Map<string, object>();
+  /** Robots whose parking is being cancelled for new work: taken, not free. */
+  private readonly preempting = new Set<string>();
   private readonly history: OrderHistory[] = [];
   private readonly maxEntries: number;
   private readonly maxAgeMs: number | undefined;
@@ -260,7 +266,21 @@ export class Fleet {
 
   /** True while the robot has an order in flight, parking included. */
   isBusy(serialNumber: string): boolean {
-    return this.activeOrders.has(serialNumber) || this.parking.has(serialNumber);
+    return (
+      this.activeOrders.has(serialNumber) || this.parking.has(serialNumber) || this.preempting.has(serialNumber)
+    );
+  }
+
+  /**
+   * True while the robot is only driving to a parking spot, by tour or by
+   * free drive. That is not work: dispatch replaces it, so hosts can hand
+   * a parking robot new work as if it were free.
+   */
+  isParking(serialNumber: string): boolean {
+    return (
+      !this.preempting.has(serialNumber) &&
+      (this.parkTours.has(serialNumber) || this.parking.has(serialNumber))
+    );
   }
 
   /**
@@ -275,11 +295,21 @@ export class Fleet {
     if (waypoints.length === 0) throw new Error("dispatch needs at least one waypoint");
     const serial = agvId.serialNumber ?? "unknown";
     const existing = this.activeOrders.get(serial);
-    if (existing) {
-      throw new Error(`robot ${serial} is busy with order ${existing.orderId} — wait or cancel first`);
+    if (this.preempting.has(serial) || (existing && !this.parkTours.has(serial))) {
+      // mid-replacement, the park it still shows is on its way out
+      const holder = this.preempting.has(serial) || !existing ? "new work" : `order ${existing.orderId}`;
+      throw new Error(`robot ${serial} is busy with ${holder} — wait or cancel first`);
     }
-    if (this.parking.has(serial)) {
-      throw new Error(`robot ${serial} is busy parking — wait until it arrives`);
+    if (this.isParking(serial)) {
+      // Parking is not work: stop it, then drive the tour from where the
+      // robot stopped. Taken from the first line on, so nothing else can
+      // claim it while the cancel is in flight.
+      this.preempting.add(serial);
+      try {
+        await this.stopParking(agvId, serial);
+      } finally {
+        this.preempting.delete(serial);
+      }
     }
     const first = waypoints[0]!;
     // Off-graph starts (parking spots): prepend the current pose as a
@@ -306,7 +336,16 @@ export class Fleet {
           ? { nodeId: `${OFF_GRAPH_PREFIX}exit-${dispatchCounter}`, x: opts.exit.x, y: opts.exit.y }
           : undefined;
     const points = exitTarget ? [...head, exitTarget] : head;
-    return this.lockedDispatch(agvId, points, { exits: Boolean(exitTarget) });
+    const ride = this.lockedDispatch(agvId, points, { exits: Boolean(exitTarget) });
+    if (!opts.park) return ride;
+    // a park tour: new work may replace it (see isParking)
+    const marker = {};
+    this.parkTours.set(serial, marker);
+    const clear = () => {
+      if (this.parkTours.get(serial) === marker) this.parkTours.delete(serial);
+    };
+    ride.then(clear, clear);
+    return ride;
   }
 
   /**
@@ -332,15 +371,33 @@ export class Fleet {
     // Busy for the whole drive: the closing clear goes by robot name, so a
     // tour handed out meanwhile would lose its locks to it.
     this.parking.add(serial);
-    try {
-      await this.directOrder(agvId, points);
-      this.locks.lockerFor(serial).clearAllLocks();
-      this.emit();
-    } finally {
-      this.parking.delete(serial);
-      // The robot is free again: onOrders is where hosts pump queued work.
-      this.emitOrders();
+    const ride = (async () => {
+      try {
+        await this.directOrder(agvId, points);
+        this.locks.lockerFor(serial).clearAllLocks();
+        this.emit();
+      } finally {
+        this.parking.delete(serial);
+        this.parkRides.delete(serial);
+        // The robot is free again: onOrders is where hosts pump queued work.
+        this.emitOrders();
+      }
+    })();
+    this.parkRides.set(serial, ride);
+    return ride;
+  }
+
+  /** Stop a robot's parking, by tour or free drive, and wait until it has. */
+  private async stopParking(agvId: AgvId, serial: string): Promise<void> {
+    if (this.parkTours.has(serial)) {
+      await this.cancel(agvId);
+      return;
     }
+    const ride = this.parkRides.get(serial);
+    if (ride === undefined) return;
+    await this.sendCancelOrder(agvId, serial);
+    // the park itself settles once the AGV reports the order ended
+    await ride.catch(() => {});
   }
 
   /**
@@ -590,36 +647,7 @@ export class Fleet {
     }
     this.cancelled.add(serial);
     try {
-      await new Promise<void>((resolve, reject) => {
-        this.master
-          .initiateInstantActions(
-            agvId,
-            {
-              actions: [
-                {
-                  actionId: this.master.createUuid(),
-                  actionDescription: "Cancel running order",
-                  actionType: "cancelOrder",
-                  blockingType: BlockingType.Hard,
-                },
-              ],
-            } as unknown as Headerless<InstantActions>,
-            {
-              onActionStateChanged: (actionState, error) => {
-                if (actionState.actionStatus === ActionStatus.Finished) resolve();
-                // The lib reports FAILED here, not via onActionError, and
-                // drops the action after it: nothing else would settle us.
-                else if (actionState.actionStatus === ActionStatus.Failed) {
-                  const description = (error as { errorDescription?: string } | undefined)
-                    ?.errorDescription;
-                  reject(new Error(description ?? `cancel refused by robot "${serial}"`));
-                }
-              },
-              onActionError: (error) => reject(error),
-            },
-          )
-          .catch(reject);
-      });
+      await this.sendCancelOrder(agvId, serial);
     } catch (error) {
       this.cancelled.delete(serial);
       throw error;
@@ -633,5 +661,39 @@ export class Fleet {
     if (current === undefined || current === granting) {
       granting.clearAllPathLocks();
     }
+  }
+
+  /** Send the VDA cancelOrder instant action; settles with the AGV's answer. */
+  private sendCancelOrder(agvId: AgvId, serial: string): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      this.master
+        .initiateInstantActions(
+          agvId,
+          {
+            actions: [
+              {
+                actionId: this.master.createUuid(),
+                actionDescription: "Cancel running order",
+                actionType: "cancelOrder",
+                blockingType: BlockingType.Hard,
+              },
+            ],
+          } as unknown as Headerless<InstantActions>,
+          {
+            onActionStateChanged: (actionState, error) => {
+              if (actionState.actionStatus === ActionStatus.Finished) resolve();
+              // The lib reports FAILED here, not via onActionError, and
+              // drops the action after it: nothing else would settle us.
+              else if (actionState.actionStatus === ActionStatus.Failed) {
+                const description = (error as { errorDescription?: string } | undefined)
+                  ?.errorDescription;
+                reject(new Error(description ?? `cancel refused by robot "${serial}"`));
+              }
+            },
+            onActionError: (error) => reject(error),
+          },
+        )
+        .catch(reject);
+    });
   }
 }

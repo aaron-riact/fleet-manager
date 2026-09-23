@@ -324,17 +324,18 @@ describe("parking", () => {
     return { locks, clears: () => clears };
   }
 
-  test("a parking robot is busy, and refuses a tour until it arrives", async () => {
+  test("a parking robot is busy and parking, and refuses a second park", async () => {
     // park() used to be invisible to isBusy: the task pump handed the robot
     // a tour mid-drive, and park's closing clearAllLocks (by robot name)
-    // then took that tour's locks with it.
+    // then took that tour's locks with it. A tour for it now replaces the
+    // park instead, cancelling it first (preempt.test.ts).
     const { master, ends } = heldMaster();
     const { locks, clears } = countingLocks();
     const fleet = new Fleet(master, locks);
     const parking = fleet.park(robot, spot);
     await Promise.resolve();
     expect(fleet.isBusy("p-1")).toBe(true);
-    await expect(fleet.dispatch(robot, waypoints)).rejects.toThrow(/busy/);
+    expect(fleet.isParking("p-1")).toBe(true);
     await expect(fleet.park(robot, spot)).rejects.toThrow(/busy/);
     ends[0]!();
     await parking;
