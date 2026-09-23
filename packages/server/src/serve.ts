@@ -15,6 +15,7 @@ import {
   occupiedSpots,
   parkRoute,
   pumpSiteTasks,
+  safeFleetSize,
 } from "@fleet-manager/core";
 import type { DemandCounts, LockSnapshot, Site, TaskView, ZoneDemand } from "@fleet-manager/core";
 import { loadUsersFile } from "./usersFile.js";
@@ -333,6 +334,10 @@ export async function buildSiteContexts(
     });
     // Keep the unsubscribe: a discarded one leaves the pose subscription
     // live on a master the caller thinks it has stopped.
+    // A one-way loop of N nodes deadlocks with N robots on it, so the
+    // smallest one sets how many robots the site can run. Warned about, not
+    // enforced: refusing robots is a decision for whoever runs the site.
+    const fleetLimit = safeFleetSize(site);
     const stopPoses = await watchRobots(fleet.master, undefined, (pose) => {
       const seenAt = Date.now();
       // Only a robot that was absent (new, or swept as stale) can change
@@ -351,6 +356,14 @@ export async function buildSiteContexts(
       // assignable. Without this a task queued while every robot was
       // busy or silent waits for an unrelated order to end.
       if (!wasKnown) pumpSiteTasks({ site, fleet: fleet.fleet, poses, tasks, demands, poseTtlMs });
+      // Only on arrival, so a crowded site is warned about once per robot
+      // too many, not on every state frame.
+      if (!wasKnown && fleetLimit && poses.size > fleetLimit.robots) {
+        log(
+          `site ${name}: ${poses.size} robots reporting, more than the ${fleetLimit.robots} ` +
+            `its one-way loops allow; a full loop can deadlock`,
+        );
+      }
     });
     // One subscription per master: the lib chains track handlers
     // permanently, so this must not run per stream.
@@ -368,6 +381,12 @@ export async function buildSiteContexts(
       }
     });
     log(`site ${name}: interface ${interfaceName} via ${via}`);
+    if (fleetLimit) {
+      log(
+        `site ${name}: smallest one-way loop has ${fleetLimit.loop.length} nodes ` +
+          `(${fleetLimit.loop.join(" -> ")}); run at most ${fleetLimit.robots} robot${fleetLimit.robots === 1 ? "" : "s"}`,
+      );
+    }
     contexts.set(name, {
       ...fleet,
       lockSubs,

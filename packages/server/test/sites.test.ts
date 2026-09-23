@@ -4,7 +4,9 @@ import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { AgvController, VirtualAgvAdapter } from "vda-5050-lib";
 import { createVerifier, serializeUsersFile } from "@fleet-manager/core";
+import { attachMemoryTransport } from "@fleet-manager/vda";
 import { loadSites } from "../src/sites.js";
 import { buildSiteContexts, serve } from "../src/serve.js";
 
@@ -89,4 +91,56 @@ describe("loadSites", () => {
       for (const [, ctx] of contexts) await ctx.stop();
     }
   });
+
+  test("a site's one-way loops set its fleet limit, and a robot over it is warned about", async () => {
+    // a one-way 2-cycle: one robot can use it, two can each wait on the other
+    const looped = {
+      name: "loopy",
+      nodes: [
+        { id: "x", x: 0, y: 0 },
+        { id: "y", x: 10, y: 0 },
+      ],
+      links: [
+        { source: "x", destination: "y" },
+        { source: "y", destination: "x" },
+      ],
+    };
+    const dir = mkdtempSync(join(tmpdir(), "fleet-loops-"));
+    writeFileSync(join(dir, "a.json"), JSON.stringify(looped));
+    const lines: string[] = [];
+    const contexts = await buildSiteContexts(loadSites(dir), { log: (line) => void lines.push(line) });
+    const ctx = contexts.get("loopy")!;
+    const robots: AgvController[] = [];
+    try {
+      expect(lines).toContain("site loopy: smallest one-way loop has 2 nodes (x -> y); run at most 1 robot");
+      for (const serialNumber of ["r1", "r2"]) {
+        const robot = new AgvController(
+          { manufacturer: "RobotCompany", serialNumber },
+          {
+            interfaceName: "loopy",
+            vdaVersion: "2.0.0",
+            transport: { brokerUrl: "mqtt://memory" },
+            topicObjectValidation: { inbound: false, outbound: false },
+          },
+          { agvAdapterType: VirtualAgvAdapter, publishStateInterval: 250 },
+          { initialPosition: { mapId: "local", x: 0, y: 0, theta: 0, lastNodeId: "0" } },
+        );
+        attachMemoryTransport(robot, ctx.hub);
+        await robot.start();
+        robots.push(robot);
+      }
+      const deadline = Date.now() + 10_000;
+      while (!lines.some((l) => l.includes("2 robots reporting")) && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      expect(lines).toContain(
+        "site loopy: 2 robots reporting, more than the 1 its one-way loops allow; a full loop can deadlock",
+      );
+      // warned once per robot over the limit, not on every state frame
+      expect(lines.filter((l) => l.includes("robots reporting"))).toHaveLength(1);
+    } finally {
+      for (const robot of robots) await robot.stop();
+      for (const [, c] of contexts) await c.stop();
+    }
+  }, 30_000);
 });
