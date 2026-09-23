@@ -17,6 +17,16 @@ describe("createHttpBackend dispatch", () => {
     expect(seen[0]![1]).toMatchObject({ serialNumber: "r1" });
   });
 
+  test("says whether the tour replaced the robot's parking", async () => {
+    const answer = (body: unknown) =>
+      (async () => new Response(JSON.stringify(body), { status: 200 })) as unknown as FetchFn;
+    const replaced = createHttpBackend("http://x", "t", answer({ ok: true, replacedParking: true }));
+    expect(await replaced.dispatchOrder("coalescent", input)).toEqual({ replacedParking: true });
+    // a server from before parking could be replaced does not say
+    const older = createHttpBackend("http://x", "t", answer({ ok: true }));
+    expect(await older.dispatchOrder("coalescent", input)).toEqual({ replacedParking: false });
+  });
+
   test("forwards the exit leg when present, omits it otherwise", async () => {
     const seen: Array<unknown> = [];
     const fetchFn = (async (url: string, init?: RequestInit) => {

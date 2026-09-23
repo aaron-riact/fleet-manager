@@ -123,7 +123,11 @@ export interface Backend {
   watchHistory(site: string, onHistory: (history: HistoryView[]) => void, onLost?: OnStreamLost): Unsubscribe;
   watchConnections(site: string, onConns: (conns: ConnectionView[]) => void, onLost?: OnStreamLost): Unsubscribe;
   /** Send a tour. Resolves on accept; progress streams over watchOrders. */
-  dispatchOrder(site: string, input: DispatchInput): Promise<void>;
+  /**
+   * Resolves on accept, saying whether it replaced the robot's parking: a
+   * robot on its way to park takes new work, its park cancelled.
+   */
+  dispatchOrder(site: string, input: DispatchInput): Promise<{ replacedParking: boolean }>;
   /** Park an idle robot (nearest free spot unless spotId given). */
   parkRobot(site: string, input: { serialNumber: string; spotId?: string }): Promise<{ spot: string }>;
   /** Park many robots at once; per-robot failures ride along, never abort. */
@@ -248,6 +252,8 @@ export function createHttpBackend(
           res.data != null ? res.data.error : errorMessage(res.error, res.status),
         );
       }
+      // an older server does not say, and never replaced a park
+      return { replacedParking: res.data.replacedParking === true };
     },
     parkRobot: async (site, input) => {
       ensureOnline();

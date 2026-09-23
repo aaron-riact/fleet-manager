@@ -31,7 +31,7 @@ export interface MemoryBackendMaps {
 }
 
 export interface MemoryBackendActions {
-  dispatchOrder?(site: string, input: DispatchInput): Promise<void>;
+  dispatchOrder?(site: string, input: DispatchInput): Promise<{ replacedParking: boolean }>;
   parkRobot?(site: string, input: { serialNumber: string; spotId?: string }): Promise<{ spot: string }>;
   cancelOrder?(site: string, input: { serialNumber: string }): Promise<void>;
   submitTask?(site: string, input: { pickup: string; dropoff: string }): Promise<{ taskId: string }>;
@@ -116,7 +116,7 @@ export function createMemoryBackend(
     },
     dispatchOrder: async (site, input) => {
       if (!actions.dispatchOrder) throw new Error(`no dispatcher for site "${site}"`);
-      await actions.dispatchOrder(site, input);
+      return actions.dispatchOrder(site, input);
     },
     parkRobot: async (site, input) => {
       if (!actions.parkRobot) throw new Error(`no dispatcher for site "${site}"`);

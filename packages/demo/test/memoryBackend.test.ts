@@ -70,10 +70,11 @@ describe("createMemoryBackend", () => {
     const backend = createMemoryBackend(site, {
       dispatchOrder: async (name, input) => {
         calls.push([name, input]);
+        return { replacedParking: true };
       },
     });
     const input = { serialNumber: "r1", waypoints: [{ nodeId: "a", x: 0, y: 0 }] };
-    await backend.dispatchOrder("demo", input);
+    expect(await backend.dispatchOrder("demo", input)).toEqual({ replacedParking: true });
     expect(calls).toEqual([["demo", input]]);
 
     const bare = createMemoryBackend(site);
@@ -180,7 +181,7 @@ describe("createMemoryBackend", () => {
     const calls: string[] = [];
     const input = { serialNumber: "r1" };
     const backend = createMemoryBackend(site, {
-      dispatchOrder: async () => {},
+      dispatchOrder: async () => ({ replacedParking: false }),
       parkRobot: async (name, arg) => {
         calls.push(`park:${name}:${arg.serialNumber}`);
         return { spot: "p1" };

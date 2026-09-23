@@ -133,13 +133,23 @@ function DirectorWorld({ siteName, onNavigate }: { siteName: string; onNavigate:
             throw new Error(`station "${input.dropStationId}" already holds trolley "${occupant}"`);
           }
         }
+        // Like the server: busy is refused now, and the tour is accepted,
+        // not awaited; how it goes rides the orders and history feeds. A
+        // robot that is only parking takes it, its park cancelled.
+        const replacedParking = svc.isParking(input.serialNumber);
+        if (svc.isBusy(input.serialNumber) && !replacedParking) {
+          throw new Error(`robot ${input.serialNumber} is busy — wait or cancel first`);
+        }
         const tour = manualTour(demoSite, input);
-        await svc.dispatch(robot.id, tour.waypoints, {
-          ...(pose && Number.isFinite(pose.x) && Number.isFinite(pose.y)
-            ? { from: { x: pose.x, y: pose.y } }
-            : {}),
-          ...(tour.exit ? { exit: tour.exit } : {}),
-        });
+        svc
+          .dispatch(robot.id, tour.waypoints, {
+            ...(pose && Number.isFinite(pose.x) && Number.isFinite(pose.y)
+              ? { from: { x: pose.x, y: pose.y } }
+              : {}),
+            ...(tour.exit ? { exit: tour.exit } : {}),
+          })
+          .catch((error: unknown) => console.warn("dispatch failed", error));
+        return { replacedParking };
       },
       parkRobot: async (_site, input) => {
         const svc = svcRef.current;

@@ -82,7 +82,7 @@ export function OrderComposer({
       // End AT the station, not its entry node: the exit leg free-drives
       // the final meters off-graph once the locked tour is done.
       const exit = drop?.dropPose ?? drop?.pickPose;
-      await backend.dispatchOrder(siteName, {
+      const { replacedParking } = await backend.dispatchOrder(siteName, {
         serialNumber: robot,
         waypoints: preview,
         ...(pose && Number.isFinite(pose.x) && Number.isFinite(pose.y)
@@ -92,7 +92,10 @@ export function OrderComposer({
         ...(pickupId ? { pickupStationId: pickupId } : {}),
         ...(dropId ? { dropStationId: dropId } : {}),
       });
-      setStatus({ ok: true, text: `tour accepted for ${robot}` });
+      setStatus({
+        ok: true,
+        text: replacedParking ? `tour accepted for ${robot}; its parking was cancelled` : `tour accepted for ${robot}`,
+      });
     } catch (e) {
       setStatus({ ok: false, text: e instanceof Error ? e.message : "dispatch failed" });
     } finally {

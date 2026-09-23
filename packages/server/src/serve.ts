@@ -877,8 +877,10 @@ export function buildApp(
       }
       // Accepted, not awaited: progress streams over locks/orders SSE.
       // Busy is refused synchronously; later failures ride the orders
-      // feed and server logs.
-      if (ctx.fleet.isBusy(input.serialNumber)) {
+      // feed and server logs. A robot that is only parking is not busy:
+      // the fleet cancels the park and drives this tour instead.
+      const replacedParking = ctx.fleet.isParking(input.serialNumber);
+      if (ctx.fleet.isBusy(input.serialNumber) && !replacedParking) {
         throw Object.assign(
           new Error(`robot ${input.serialNumber} is busy — wait or cancel first`),
           { status: 409 },
@@ -887,7 +889,7 @@ export function buildApp(
       ctx.fleet
         .dispatch({ manufacturer, serialNumber: input.serialNumber }, waypoints, { ...(exit ? { exit } : {}) })
         .catch((error: unknown) => console.warn("dispatch failed", error));
-      return { ok: true };
+      return { ok: true, replacedParking };
     });
 }
 
