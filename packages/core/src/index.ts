@@ -3,6 +3,7 @@ export * from "./bus.js";
 export * from "./config.js";
 export * from "./demand.js";
 export * from "./locks.js";
+export * from "./loops.js";
 export * from "./plan.js";
 export * from "./poses.js";
 export * from "./site.js";
