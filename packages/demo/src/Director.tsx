@@ -14,9 +14,10 @@ import type { MemoryBackend } from "./memoryBackend";
 import { defaultActionLabel } from "@fleet-manager/ui";
 import { selectAutoParkTarget } from "./autoPark";
 import { TrolleyAdapter } from "./trolley/adapter";
-import { dropAttachments, pickAttachments, stationDock, stationEntry } from "./trolley/attachments";
+import { dropAttachments, pickAttachments, stationDock } from "./trolley/attachments";
 import { DEFAULT_TROLLEY_SEED, TrolleyWorld } from "./trolley/world";
 import { trolleyMarkers } from "./trolley/markers";
+import { manualTour } from "./trolley/tour";
 import { SITES, selectInitialSite } from "./sites";
 import { buildLocks } from "@fleet-manager/core";
 import type { DemandCounts, LockSnapshot, Site, TaskView } from "@fleet-manager/core";
@@ -126,42 +127,19 @@ function DirectorWorld({ siteName, onNavigate }: { siteName: string; onNavigate:
         // drives and fails on arrival, where the world is actually read.
         const demoSite = site as Site;
         const world = worldRef.current;
-        const pickEntry = input.pickupStationId ? stationEntry(demoSite, input.pickupStationId) : undefined;
-        const dropEntry = input.dropStationId ? stationEntry(demoSite, input.dropStationId) : undefined;
         if (input.dropStationId && world) {
           const occupant = world.trolleyAt(input.dropStationId);
           if (occupant !== undefined) {
             throw new Error(`station "${input.dropStationId}" already holds trolley "${occupant}"`);
           }
         }
-        const pickAt = pickEntry === undefined ? -1 : input.waypoints.findIndex((w) => w.nodeId === pickEntry);
-        let dropAt = -1;
-        if (dropEntry !== undefined) {
-          for (let i = input.waypoints.length - 1; i >= 0; i--) {
-            if (input.waypoints[i]!.nodeId === dropEntry) {
-              dropAt = i;
-              break;
-            }
-          }
-        }
-        await svc.dispatch(
-          robot.id,
-          input.waypoints.map((w, i) => {
-            const actions = [
-              ...(i === pickAt && input.pickupStationId ? pickAttachments(demoSite, input.pickupStationId) : []),
-              ...(i === dropAt && input.dropStationId ? dropAttachments(demoSite, input.dropStationId) : []),
-            ];
-            return actions.length > 0
-              ? { nodeId: w.nodeId, x: w.x, y: w.y, actions }
-              : { nodeId: w.nodeId, x: w.x, y: w.y };
-          }),
-          {
-            ...(pose && Number.isFinite(pose.x) && Number.isFinite(pose.y)
-              ? { from: { x: pose.x, y: pose.y } }
-              : {}),
-            ...(input.exit ? { exit: input.exit } : {}),
-          },
-        );
+        const tour = manualTour(demoSite, input);
+        await svc.dispatch(robot.id, tour.waypoints, {
+          ...(pose && Number.isFinite(pose.x) && Number.isFinite(pose.y)
+            ? { from: { x: pose.x, y: pose.y } }
+            : {}),
+          ...(tour.exit ? { exit: tour.exit } : {}),
+        });
       },
       parkRobot: async (_site, input) => {
         const svc = svcRef.current;
