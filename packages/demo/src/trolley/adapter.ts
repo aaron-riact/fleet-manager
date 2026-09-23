@@ -10,7 +10,7 @@ import type {
 } from "vda-5050-lib";
 import { TrolleyWorld } from "./world.js";
 import { dropPlan, pickPlan, simulate } from "./maneuver.js";
-import type { Point } from "./maneuver.js";
+import type { Point, Tick } from "./maneuver.js";
 
 export const PICK_TROLLEY = "pickTrolley";
 export const DROP_TROLLEY = "dropTrolley";
@@ -20,6 +20,10 @@ export const TROLLEY_DRIVE_MPS = 1;
 export const TROLLEY_TURN_RPS = Math.PI / 2;
 /** Slack between the motion plan and the action's Running duration. */
 export const TROLLEY_DURATION_MARGIN_S = 4;
+/** Seconds per maneuver tick. */
+const MANEUVER_STEP_S = 0.2;
+/** The virtual adapter's Initializing phase, before Running starts. */
+const INITIALIZING_S = 1;
 /** Wrap any angle into (-π, π] so turn targets stay canonical. */
 export function normAngle(theta: number): number {
   let a = theta % (2 * Math.PI);
@@ -90,12 +94,29 @@ export class TrolleyAdapter extends VirtualAgvAdapter {
       super.executeAction(context);
       return;
     }
+    // Plan first, so the action runs exactly as long as its motion: the
+    // Running phase starts after Initializing, and a tick of slack lets the
+    // last step land before Finished. A fixed estimate left the robot
+    // standing still, holding the action open, long after it had moved.
+    const p = params(action);
+    const ticks = this.planManeuver(action.actionType, p, context.node?.nodeId);
+    const running = Math.max(0, ticks.length * MANEUVER_STEP_S - INITIALIZING_S + MANEUVER_STEP_S);
+    const timed: ActionContext = {
+      ...context,
+      action: {
+        ...action,
+        actionParameters: [
+          ...(action.actionParameters ?? []).filter((kv) => kv.key !== "duration"),
+          { key: "duration", value: running },
+        ],
+      },
+    };
     // The base rejects failed preconditions synchronously through
     // updateActionStatus — watch for that so we only drive accepted actions.
     // The same wrapper later sees the terminal transition and stops the
     // driver even if our plan overruns its duration estimate.
     const wrapped: ActionContext = {
-      ...context,
+      ...timed,
       updateActionStatus: (change: ActionStatusChangeInfo) => {
         if (change.actionStatus === ActionStatus.Finished || change.actionStatus === ActionStatus.Failed) {
           this.stopDriver(action.actionId);
@@ -112,7 +133,7 @@ export class TrolleyAdapter extends VirtualAgvAdapter {
       },
     };
     super.executeAction(guard);
-    if (accepted) this.startDriver(action.actionId, action.actionType, params(action), context.node?.nodeId);
+    if (accepted) this.startDriver(action.actionId, p, ticks);
   }
 
   /**
@@ -299,12 +320,12 @@ export class TrolleyAdapter extends VirtualAgvAdapter {
     return { loads: [] };
   }
 
-  private startDriver(actionId: string, type: string, p: Record<string, unknown>, nodeId: string | undefined): void {
-    this.stopDriver(actionId);
+  /** The maneuver as ticks, from where the robot stands now. */
+  private planManeuver(type: string, p: Record<string, unknown>, nodeId: string | undefined): Tick[] {
     const start = { ...this.vehicleState.position };
     const station = str(p["station"]);
-    const stance = { x: num(p["stanceX"])!, y: num(p["stanceY"])! };
-    const slot = { x: num(p["dockX"])!, y: num(p["dockY"])! };
+    const stance = { x: num(p["stanceX"]) ?? start.x, y: num(p["stanceY"]) ?? start.y };
+    const slot = { x: num(p["dockX"]) ?? start.x, y: num(p["dockY"]) ?? start.y };
     const onward = this.onwardPoint(nodeId);
     const legs =
       type === PICK_TROLLEY
@@ -312,22 +333,25 @@ export class TrolleyAdapter extends VirtualAgvAdapter {
             start,
             stance,
             slot,
-            axis: this.world.trolleyPose(station ?? "")?.theta ?? num(p["stanceTheta"])! + Math.PI / 2,
+            axis: this.world.trolleyPose(station ?? "")?.theta ?? (num(p["stanceTheta"]) ?? 0) + Math.PI / 2,
             onward,
           })
         : dropPlan({
             start,
             slot,
-            axis: num(p["dockTheta"])!,
+            axis: num(p["dockTheta"]) ?? 0,
             exit: stance,
             exitDistance: num(p["exitDist"]) ?? 0,
           });
+    return simulate(start, legs, { driveSpeed: TROLLEY_DRIVE_MPS, turnSpeed: TROLLEY_TURN_RPS, step: MANEUVER_STEP_S });
+  }
+
+  private startDriver(actionId: string, p: Record<string, unknown>, ticks: Tick[]): void {
+    this.stopDriver(actionId);
+    const start = { ...this.vehicleState.position };
+    const station = str(p["station"]);
     const trolleyTheta = num(p["trolleyTheta"]);
-    if (type === DROP_TROLLEY && station !== undefined && trolleyTheta !== undefined) {
-      this.dropThetas.set(station, trolleyTheta);
-    }
-    const step = 0.2;
-    const ticks = simulate(start, legs, { driveSpeed: TROLLEY_DRIVE_MPS, turnSpeed: TROLLEY_TURN_RPS, step });
+    if (station !== undefined && trolleyTheta !== undefined) this.dropThetas.set(station, trolleyTheta);
     this.startDriving(0, 0, true);
     let i = 0;
     let at = { x: start.x, y: start.y };
@@ -353,7 +377,7 @@ export class TrolleyAdapter extends VirtualAgvAdapter {
       at = { x: tick.x, y: tick.y };
       const speed = tick.moving ? TROLLEY_DRIVE_MPS : 0;
       this.publish(tick.x, tick.y, tick.theta, Math.cos(tick.theta) * speed, Math.sin(tick.theta) * speed);
-    }, step * 1000);
+    }, MANEUVER_STEP_S * 1000);
     this.drivers.set(actionId, timer);
   }
 

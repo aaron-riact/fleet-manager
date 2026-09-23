@@ -124,7 +124,25 @@ describe("trolley pick and drop", () => {
       const master = fleet.master as unknown as {
         subscribeTopic(t: Topic, s: object, h: (o: State) => void): Promise<string>;
       };
-      await master.subscribeTopic(Topic.State, { manufacturer: maker, serialNumber: "t1" }, (o) => void seen.push(o));
+      const seenAt: number[] = [];
+      await master.subscribeTopic(Topic.State, { manufacturer: maker, serialNumber: "t1" }, (o) => {
+        seen.push(o);
+        seenAt.push(Date.now());
+      });
+      // How long the robot stood still, holding the action open, before the
+      // action finished: the motion should end the action, not a timer.
+      const idleBeforeFinish = (type: string, from = 0) => {
+        const finished = seen.findIndex(
+          (s, i) => i >= from && (s.actionStates ?? []).some((a) => a.actionType === type && a.actionStatus === "FINISHED"),
+        );
+        let lastMove = from;
+        for (let i = from + 1; i < finished; i++) {
+          const a = seen[i - 1]!.agvPosition;
+          const b = seen[i]!.agvPosition;
+          if (a && b && (a.x !== b.x || a.y !== b.y || a.theta !== b.theta)) lastMove = i;
+        }
+        return (seenAt[finished]! - seenAt[lastMove]!) / 1000;
+      };
       const svc = new Fleet(fleet.master, buildLocks(site), {});
 
       // The pick sits mid-tour: the robot must drive on to c afterwards
@@ -164,6 +182,7 @@ describe("trolley pick and drop", () => {
       const statuses = seen.flatMap((s) => (s.actionStates ?? []).map((a) => `${a.actionType}:${a.actionStatus}`));
       expect(statuses).toContain("pickTrolley:RUNNING");
       expect(statuses).toContain("pickTrolley:FINISHED");
+      expect(idleBeforeFinish("pickTrolley")).toBeLessThan(1);
       const last = seen[seen.length - 1]!;
       expect(last.loads?.map((l) => l.loadId)).toEqual(["trolley-1"]);
       expect(world.carrierOf("trolley-1")).toBe("t1");
@@ -192,6 +211,7 @@ describe("trolley pick and drop", () => {
       expect(dropEnd.theta).toBeCloseTo(Math.PI / 2, 1);
       const dropStatuses = after.flatMap((s) => (s.actionStates ?? []).map((a) => `${a.actionType}:${a.actionStatus}`));
       expect(dropStatuses).toContain("dropTrolley:FINISHED");
+      expect(idleBeforeFinish("dropTrolley", seen.indexOf(last))).toBeLessThan(1);
       expect(seen[seen.length - 1]!.loads ?? []).toEqual([]);
     } finally {
       await fleet.stop();
