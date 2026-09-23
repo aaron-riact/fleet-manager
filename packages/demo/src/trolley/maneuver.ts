@@ -18,6 +18,8 @@
 export type Leg =
   | { kind: "turn"; to: number }
   | { kind: "drive"; x: number; y: number }
+  /** Follow sampled points, facing along the curve. */
+  | { kind: "curve"; points: Point[] }
   | { kind: "dwell"; seconds: number; activity: TrolleyActivity }
   | { kind: "attach" }
   | { kind: "detach" };
@@ -35,6 +37,20 @@ export interface Point {
   x: number;
   y: number;
 }
+
+/**
+ * How a robot gets onto the heading a slot needs. A capability of the
+ * vehicle, not of the action: the action only says where to be, facing
+ * which way.
+ *
+ *   pivot  turn on the spot, drive straight, turn on the spot again
+ *   curve  one smooth curve from its heading to the slot's, facing along
+ *          it; falls back to pivot when the curve would turn too tight
+ */
+export type MotionStyle = "pivot" | "curve";
+
+/** Tightest turn a curve may make, in metres of radius. */
+export const MIN_TURN_RADIUS_M = 0.35;
 
 /** Seconds to lift a trolley onto the robot, or set it down. */
 export const MOUNT_SECONDS = 3;
@@ -66,6 +82,68 @@ function driveTo(legs: Leg[], from: Point, to: Point): void {
   legs.push({ kind: "drive", x: to.x, y: to.y });
 }
 
+/**
+ * A cubic Bézier from `start`, leaving along its heading, to `end`,
+ * arriving on `arrive`, as points about 0.1 m apart. Undefined when it would
+ * turn tighter than the minimum radius, or the start faces away from the
+ * end: then only turning on the spot gets there.
+ */
+export function approachCurve(start: Pose, end: Point, arrive: number): Point[] | undefined {
+  const chord = distance(start, end);
+  if (chord < 1e-6) return undefined;
+  if (angleBetween(start.theta, bearing(start, end)) > Math.PI / 2) return undefined;
+  const reach = chord * 0.45;
+  const p0 = { x: start.x, y: start.y };
+  const p1 = along(p0, start.theta, reach);
+  const p2 = along(end, arrive + Math.PI, reach);
+  const p3 = end;
+  const at = (t: number) => {
+    const u = 1 - t;
+    return {
+      x: u * u * u * p0.x + 3 * u * u * t * p1.x + 3 * u * t * t * p2.x + t * t * t * p3.x,
+      y: u * u * u * p0.y + 3 * u * u * t * p1.y + 3 * u * t * t * p2.y + t * t * t * p3.y,
+    };
+  };
+  const d1 = (t: number) => {
+    const u = 1 - t;
+    return {
+      x: 3 * u * u * (p1.x - p0.x) + 6 * u * t * (p2.x - p1.x) + 3 * t * t * (p3.x - p2.x),
+      y: 3 * u * u * (p1.y - p0.y) + 6 * u * t * (p2.y - p1.y) + 3 * t * t * (p3.y - p2.y),
+    };
+  };
+  const d2 = (t: number) => ({
+    x: 6 * (1 - t) * (p2.x - 2 * p1.x + p0.x) + 6 * t * (p3.x - 2 * p2.x + p1.x),
+    y: 6 * (1 - t) * (p2.y - 2 * p1.y + p0.y) + 6 * t * (p3.y - 2 * p2.y + p1.y),
+  });
+  const samples = Math.max(8, Math.ceil(chord / 0.1) * 2);
+  const points: Point[] = [];
+  for (let i = 1; i <= samples; i++) {
+    const t = i / samples;
+    const v = d1(t);
+    const a = d2(t);
+    const speed = Math.hypot(v.x, v.y);
+    if (speed < 1e-9) return undefined;
+    const curvature = Math.abs(v.x * a.y - v.y * a.x) / speed ** 3;
+    if (curvature > 1 / MIN_TURN_RADIUS_M) return undefined;
+    points.push(at(t));
+  }
+  return points;
+}
+
+/**
+ * Get to `end` facing `arrive`: pivot turns and straight drives via
+ * `via`, or one curve, as the robot's style allows.
+ */
+function approach(legs: Leg[], start: Pose, via: Point, end: Point, arrive: number, style: MotionStyle): void {
+  const curve = style === "curve" ? approachCurve(start, end, arrive) : undefined;
+  if (curve) {
+    legs.push({ kind: "curve", points: curve });
+    return;
+  }
+  driveTo(legs, start, via);
+  driveTo(legs, via, end);
+}
+
 export interface PickInput {
   start: Pose;
   /** Where the robot stands facing the trolley's long side. */
@@ -76,13 +154,13 @@ export interface PickInput {
   axis: number;
   /** Next place on the route, when there is one; the drive-off faces it. */
   onward?: Point;
+  style?: MotionStyle;
 }
 
-export function pickPlan({ start, stance, slot, axis, onward }: PickInput): Leg[] {
+export function pickPlan({ start, stance, slot, axis, onward, style = "pivot" }: PickInput): Leg[] {
   const legs: Leg[] = [];
-  driveTo(legs, start, stance);
-  // facing the long side, straight under the trolley
-  driveTo(legs, stance, slot);
+  // facing the long side, under the trolley: via the stance, or curving in
+  approach(legs, start, stance, slot, bearing(stance, slot), style);
   // onto the long axis, the end toward the route (or the smaller turn)
   const underHeading = distance(stance, slot) < 1e-6 ? start.theta : bearing(stance, slot);
   const end = axisEndToward(axis, onward === undefined ? underHeading : bearing(slot, onward));
@@ -105,15 +183,16 @@ export interface DropInput {
   exit: Point;
   /** How far toward the exit it drives out. */
   exitDistance: number;
+  style?: MotionStyle;
 }
 
-export function dropPlan({ start, slot, axis, exit, exitDistance }: DropInput): Leg[] {
+export function dropPlan({ start, slot, axis, exit, exitDistance, style = "pivot" }: DropInput): Leg[] {
   const legs: Leg[] = [];
-  // line up on the long axis from the robot's own side of the slot
+  // onto the long axis from the robot's own side of the slot: via a point
+  // on it, or curving in
   const side = axisEndToward(axis, distance(start, slot) < 1e-6 ? start.theta : bearing(slot, start));
   const lineUp = along(slot, side, AXIS_CLEARANCE_M);
-  driveTo(legs, start, lineUp);
-  driveTo(legs, lineUp, slot);
+  approach(legs, start, lineUp, slot, side + Math.PI, style);
   legs.push({ kind: "dwell", seconds: MOUNT_SECONDS, activity: "unmounting" });
   legs.push({ kind: "detach" });
   // turn to the long side and drive out from underneath
@@ -174,6 +253,28 @@ export function simulate(start: Pose, legs: Leg[], motion: Motion): Tick[] {
         ticks.push({ x, y, theta, moving: false });
       }
       theta = leg.to;
+      continue;
+    }
+    if (leg.kind === "curve") {
+      // along the points at driving speed, facing each stretch
+      let budget = 0;
+      for (const point of leg.points) {
+        let d = distance({ x, y }, point);
+        while (d > 1e-9) {
+          const room = motion.driveSpeed * motion.step - budget;
+          const move = Math.min(d, room);
+          theta = bearing({ x, y }, point);
+          x += ((point.x - x) / d) * move;
+          y += ((point.y - y) / d) * move;
+          d -= move;
+          budget += move;
+          if (budget >= motion.driveSpeed * motion.step - 1e-9) {
+            ticks.push({ x, y, theta, moving: true });
+            budget = 0;
+          }
+        }
+      }
+      if (budget > 0) ticks.push({ x, y, theta, moving: true });
       continue;
     }
     while (distance({ x, y }, leg) > 1e-9) {

@@ -10,7 +10,7 @@ import type {
 } from "vda-5050-lib";
 import { TrolleyWorld } from "./world.js";
 import { dropPlan, pickPlan, simulate } from "./maneuver.js";
-import type { Point, Tick } from "./maneuver.js";
+import type { MotionStyle, Point, Tick } from "./maneuver.js";
 
 export const PICK_TROLLEY = "pickTrolley";
 export const DROP_TROLLEY = "dropTrolley";
@@ -45,6 +45,12 @@ export interface TrolleyAdapterOptions extends VirtualAgvAdapterOptions {
    * one the adapter gets an empty world and every pick fails cleanly.
    */
   world?: TrolleyWorld;
+  /**
+   * How this robot gets onto a slot's heading, asked per maneuver so it can
+   * change while the robot runs. One options object serves every robot, so
+   * it is keyed by serial number. Pivot when absent.
+   */
+  motionStyle?: (serialNumber: string) => MotionStyle;
 }
 
 const num = (value: unknown): number | undefined =>
@@ -74,6 +80,7 @@ function params(action: ActionContext["action"]): Record<string, unknown> {
  */
 export class TrolleyAdapter extends VirtualAgvAdapter {
   private readonly world: TrolleyWorld;
+  private readonly motionStyle: (serialNumber: string) => MotionStyle;
   private carried: string | undefined;
   private readonly drivers = new Map<string, ReturnType<typeof setInterval>>();
   /** Park angle per in-flight drop, keyed by station. */
@@ -82,6 +89,7 @@ export class TrolleyAdapter extends VirtualAgvAdapter {
   constructor(controller: AgvController, options: TrolleyAdapterOptions, debug: AgvAdapterDebugger) {
     super(controller, options, debug);
     this.world = options.world ?? new TrolleyWorld();
+    this.motionStyle = options.motionStyle ?? (() => "pivot");
   }
 
   protected override get actionDefinitions(): VirtualActionDefinition[] {
@@ -327,6 +335,7 @@ export class TrolleyAdapter extends VirtualAgvAdapter {
     const stance = { x: num(p["stanceX"]) ?? start.x, y: num(p["stanceY"]) ?? start.y };
     const slot = { x: num(p["dockX"]) ?? start.x, y: num(p["dockY"]) ?? start.y };
     const onward = this.onwardPoint(nodeId);
+    const style = this.motionStyle(this.controller.agvId.serialNumber ?? "unknown");
     const legs =
       type === PICK_TROLLEY
         ? pickPlan({
@@ -335,6 +344,7 @@ export class TrolleyAdapter extends VirtualAgvAdapter {
             slot,
             axis: this.world.trolleyPose(station ?? "")?.theta ?? (num(p["stanceTheta"]) ?? 0) + Math.PI / 2,
             onward,
+            style,
           })
         : dropPlan({
             start,
@@ -342,6 +352,7 @@ export class TrolleyAdapter extends VirtualAgvAdapter {
             axis: num(p["dockTheta"]) ?? 0,
             exit: stance,
             exitDistance: num(p["exitDist"]) ?? 0,
+            style,
           });
     return simulate(start, legs, { driveSpeed: TROLLEY_DRIVE_MPS, turnSpeed: TROLLEY_TURN_RPS, step: MANEUVER_STEP_S });
   }

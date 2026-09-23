@@ -124,3 +124,61 @@ describe("drop", () => {
     expect(sameHeading(last.theta, Math.PI / 2)).toBe(true);
   });
 });
+
+describe("curve style", () => {
+  // heading east along a lane; the slot lies ahead and to the right, and
+  // must be entered heading south
+  const start = { x: 0, y: 0, theta: 0 };
+  const slot = { x: 3, y: -1.5 };
+  const stance = { x: 3, y: -0.5 };
+
+  test("approaches the slot in one curve, facing along it, and arrives on the heading", () => {
+    const legs = pickPlan({ start, stance, slot, axis: 0, style: "curve" });
+    const mountAt = legs.findIndex((l) => l.kind === "dwell");
+    // one curve to the slot, then only the turn onto the axis before mounting
+    expect(legs.slice(0, mountAt).map((l) => l.kind)).toEqual(["curve", "turn"]);
+    const ticks = simulate(start, legs, motion);
+    const curveTicks = ticks.slice(0, ticks.findIndex((t) => !t.moving));
+    let prev = { x: start.x, y: start.y };
+    for (const t of curveTicks) {
+      const heading = Math.atan2(t.y - prev.y, t.x - prev.x);
+      // along the curve, within a tick's worth of bend
+      expect(Math.abs(wrap(heading - t.theta))).toBeLessThan(0.15);
+      prev = t;
+    }
+    const arrived = curveTicks[curveTicks.length - 1]!;
+    expect(arrived.x).toBeCloseTo(slot.x, 6);
+    expect(arrived.y).toBeCloseTo(slot.y, 6);
+    expect(Math.abs(wrap(arrived.theta + Math.PI / 2))).toBeLessThan(0.15);
+    // no stop to turn on the spot on the way in
+    expect(curveTicks.every((t) => t.moving)).toBe(true);
+  });
+
+  test("a drop curves onto the long axis and still unmounts standing still", () => {
+    const legs = dropPlan({ start, slot, axis: Math.PI / 2, exit: stance, exitDistance: 1, style: "curve" });
+    expect(legs[0]?.kind).toBe("curve");
+    const ticks = simulate(start, legs, motion);
+    const unmounting = ticks.filter((t) => t.activity === "unmounting");
+    expect(unmounting.length * motion.step).toBeCloseTo(MOUNT_SECONDS, 5);
+    for (const t of unmounting) expect(Math.abs(wrap(t.theta + Math.PI / 2))).toBeLessThan(0.15);
+  });
+
+  test("falls back to pivoting when the slot is behind the robot", () => {
+    // Origin Wall 1: arriving west-bound, the slot lies behind and to the left
+    const legs = pickPlan({
+      start: { ...originWall1.entry, theta: Math.PI },
+      stance: originWall1.stance,
+      slot: originWall1.slot,
+      axis: 0,
+      style: "curve",
+    });
+    expect(legs.some((l) => l.kind === "curve")).toBe(false);
+    expect(legs[0]?.kind).toBe("turn");
+  });
+
+  test("falls back to pivoting when the curve would turn too tight", () => {
+    // half a metre ahead, and must arrive at right angles
+    const legs = pickPlan({ start, stance: { x: 0.5, y: 0.5 }, slot: { x: 0.5, y: 0 }, axis: 0, style: "curve" });
+    expect(legs.some((l) => l.kind === "curve")).toBe(false);
+  });
+});
