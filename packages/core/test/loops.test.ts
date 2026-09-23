@@ -1,35 +1,32 @@
 import { describe, expect, test } from "bun:test";
-import { oneWayLoops, safeFleetSize } from "../src/loops.js";
+import { safeFleetSize, shortestOneWayLoop } from "../src/loops.js";
 import { parseSite } from "../src/site.js";
 import { readFileSync } from "node:fs";
 
 const oneway = (source: string, destination: string) => ({ source, destination });
 
-describe("oneWayLoops", () => {
-  test("finds each one-way loop once, in travel order", () => {
-    const loops = oneWayLoops({
+describe("shortestOneWayLoop", () => {
+  test("finds the loop with the fewest nodes, in travel order", () => {
+    const loop = shortestOneWayLoop({
       links: [
         oneway("a", "b"), oneway("b", "c"), oneway("c", "a"),
         oneway("c", "d"), oneway("d", "c"),
         oneway("d", "e"), // leads nowhere back
       ],
     });
-    expect(loops).toEqual([
-      ["a", "b", "c"],
-      ["c", "d"],
-    ]);
+    expect(loop).toEqual(["c", "d"]);
   });
 
   test("two-way links are not loops: direction claims guard them", () => {
     expect(
-      oneWayLoops({
+      shortestOneWayLoop({
         links: [
           { source: "a", destination: "b", bidirectional: true },
           { source: "b", destination: "c", bidirectional: true },
           { source: "c", destination: "a", bidirectional: true },
         ],
       }),
-    ).toEqual([]);
+    ).toBeUndefined();
   });
 });
 
