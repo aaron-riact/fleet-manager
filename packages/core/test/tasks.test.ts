@@ -139,6 +139,23 @@ describe("pumpSiteTasks", () => {
     expect(task.orderId).toBe("fleet-order-9");
   });
 
+  test("a robot on its way to park counts as free, and the nearest wins", () => {
+    // The pump used to pass over a parking robot for an idle one further
+    // away. Parking is not work: dispatch replaces the park.
+    const parking = new Set(["near"]);
+    const { base, calls, tasks, busy } = setup({
+      poses: new Map([
+        ["far", pose("far", 20, 20)],
+        ["near", pose("near", 1, 0)],
+      ]),
+    });
+    busy.add("near");
+    tasks.set("t1", queued("t1"));
+    pumpSiteTasks({ ...base, fleet: { ...base.fleet, isParking: (s) => parking.has(s) } });
+    expect(tasks.get("t1")!.assignee).toBe("near");
+    expect(calls.map((c) => c.serial)).toEqual(["near"]);
+  });
+
   test("busy robots and stale poses are skipped; nothing free stays queued", () => {
     const { base, calls, tasks, busy } = setup({
       poses: new Map([

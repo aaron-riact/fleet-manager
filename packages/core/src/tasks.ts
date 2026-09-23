@@ -103,6 +103,11 @@ export interface TaskPump {
   site: Site;
   fleet: {
     isBusy(serial: string): boolean;
+    /**
+     * Only driving to a parking spot: not work, so the robot counts as free,
+     * and dispatch replaces the park. Absent means no robot is ever parking.
+     */
+    isParking?(serial: string): boolean;
     dispatch(
       agv: { manufacturer: string; serialNumber: string },
       waypoints: PumpWaypoint[],
@@ -125,7 +130,8 @@ export interface TaskPump {
 }
 
 /**
- * Assign queued tasks to the nearest free robot with a fresh pose.
+ * Assign queued tasks to the nearest free robot with a fresh pose. A robot
+ * on its way to park is free: dispatch replaces the park.
  * Idempotent: safe to run on every order event and every submit.
  * Ordering per run is demand first (highest zone count), then oldest,
  * then id — so backlog pressure beats arrival order deterministically.
@@ -187,7 +193,8 @@ function assignQueuedTasks({ site, fleet, poses, tasks, demands, poseTtlMs, atta
     }
     let best: { serial: string; manufacturer: string; pose: TaskPose; d: number } | undefined;
     for (const [serial, pose] of poses) {
-      if (!isFresh(pose, now, poseTtlMs) || fleet.isBusy(serial)) continue;
+      if (!isFresh(pose, now, poseTtlMs)) continue;
+      if (fleet.isBusy(serial) && !fleet.isParking?.(serial)) continue;
       const d = (pose.x - pickup.x) ** 2 + (pose.y - pickup.y) ** 2;
       if (!best || d < best.d) best = { serial, manufacturer: pose.manufacturer, pose, d };
     }
