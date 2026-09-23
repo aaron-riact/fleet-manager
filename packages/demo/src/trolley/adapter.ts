@@ -9,6 +9,8 @@ import type {
   VirtualAgvAdapterOptions,
 } from "vda-5050-lib";
 import { TrolleyWorld } from "./world.js";
+import { dropPlan, pickPlan, simulate } from "./maneuver.js";
+import type { Point } from "./maneuver.js";
 
 export const PICK_TROLLEY = "pickTrolley";
 export const DROP_TROLLEY = "dropTrolley";
@@ -41,12 +43,6 @@ export interface TrolleyAdapterOptions extends VirtualAgvAdapterOptions {
   world?: TrolleyWorld;
 }
 
-type Leg =
-  | { kind: "turn"; to: number }
-  | { kind: "drive"; x: number; y: number }
-  | { kind: "attach" }
-  | { kind: "detach" };
-
 const num = (value: unknown): number | undefined =>
   typeof value === "number" && Number.isFinite(value) ? value : undefined;
 
@@ -55,14 +51,6 @@ const str = (value: unknown): string | undefined =>
 
 function params(action: ActionContext["action"]): Record<string, unknown> {
   return Object.fromEntries((action.actionParameters ?? []).map((p) => [p.key, p.value]));
-}
-
-/** Shortest signed turn from `from` to `to` (radians, wrapped to ±π). */
-export function shortTurn(from: number, to: number): number {
-  let d = (to - from) % (2 * Math.PI);
-  if (d > Math.PI) d -= 2 * Math.PI;
-  if (d < -Math.PI) d += 2 * Math.PI;
-  return d;
 }
 
 /**
@@ -128,13 +116,13 @@ export class TrolleyAdapter extends VirtualAgvAdapter {
   }
 
   /**
-   * Heading from the action's node toward the next order node, so the
-   * maneuver ends facing onward instead of snapping 180° when traversal
-   * resumes. Reads the controller's active order (nodes beyond the lock
-   * horizon are present but unreleased — direction is all we take).
-   * Unknown when the action sits on the last node or a loop revisits it.
+   * The next order node after the action's node, so the maneuver ends facing
+   * onward instead of snapping round when traversal resumes. Reads the
+   * controller's active order (nodes beyond the lock horizon are present but
+   * unreleased; only their position is taken). Unknown when the action sits
+   * on the last node.
    */
-  private onwardTheta(nodeId: string | undefined, fromX: number, fromY: number): number | undefined {
+  private onwardPoint(nodeId: string | undefined): Point | undefined {
     if (nodeId === undefined) return undefined;
     const order = (
       this.controller as unknown as {
@@ -146,8 +134,7 @@ export class TrolleyAdapter extends VirtualAgvAdapter {
     const i = nodes.findIndex((n) => n.nodeId === nodeId);
     const next = i >= 0 ? nodes[i + 1]?.nodePosition : undefined;
     if (next?.x === undefined || next?.y === undefined) return undefined;
-    if (Math.hypot(next.x - fromX, next.y - fromY) < 0.2) return undefined;
-    return Math.atan2(next.y - fromY, next.x - fromX);
+    return { x: next.x, y: next.y };
   }
 
   override cancelAction(context: ActionContext): void {
@@ -314,97 +301,58 @@ export class TrolleyAdapter extends VirtualAgvAdapter {
 
   private startDriver(actionId: string, type: string, p: Record<string, unknown>, nodeId: string | undefined): void {
     this.stopDriver(actionId);
-    const start = this.vehicleState.position;
+    const start = { ...this.vehicleState.position };
     const station = str(p["station"]);
-    const stanceX = num(p["stanceX"])!;
-    const stanceY = num(p["stanceY"])!;
-    const dockX = num(p["dockX"])!;
-    const dockY = num(p["dockY"])!;
-    // Turn legs that are already aligned complete instantly at execution.
-    const legs: Leg[] = [];
-    if (type === PICK_TROLLEY) {
-      // To the triangle, face where it points, to the trolley, match its
-      // angle, attach, face onward — the tour drives on laden with no
-      // heading snap.
-      const stanceTheta = num(p["stanceTheta"])!;
-      const trolleyTheta = this.world.trolleyPose(station ?? "")?.theta;
-      legs.push({ kind: "drive", x: stanceX, y: stanceY });
-      legs.push({ kind: "turn", to: stanceTheta });
-      legs.push({ kind: "drive", x: dockX, y: dockY });
-      if (trolleyTheta !== undefined) legs.push({ kind: "turn", to: trolleyTheta });
-      legs.push({ kind: "attach" });
-      const onward = this.onwardTheta(nodeId, dockX, dockY);
-      if (onward !== undefined) legs.push({ kind: "turn", to: onward });
-    } else {
-      // To the slot, detach, face back toward the pick triangle, exit
-      // toward it, face onward — the route drives on with no return trip.
-      const dockTheta = num(p["dockTheta"])!;
-      const exitDist = num(p["exitDist"]) ?? 0;
-      const back = Math.atan2(stanceY - dockY, stanceX - dockX);
-      const trolleyTheta = num(p["trolleyTheta"]);
-      if (station !== undefined && trolleyTheta !== undefined) this.dropThetas.set(station, trolleyTheta);
-      legs.push({ kind: "turn", to: dockTheta });
-      legs.push({ kind: "drive", x: dockX, y: dockY });
-      legs.push({ kind: "detach" });
-      legs.push({ kind: "turn", to: back });
-      legs.push({
-        kind: "drive",
-        x: dockX + Math.cos(back) * exitDist,
-        y: dockY + Math.sin(back) * exitDist,
-      });
-      const endX = dockX + Math.cos(back) * exitDist;
-      const endY = dockY + Math.sin(back) * exitDist;
-      const onward = this.onwardTheta(nodeId, endX, endY);
-      if (onward !== undefined) legs.push({ kind: "turn", to: onward });
+    const stance = { x: num(p["stanceX"])!, y: num(p["stanceY"])! };
+    const slot = { x: num(p["dockX"])!, y: num(p["dockY"])! };
+    const onward = this.onwardPoint(nodeId);
+    const legs =
+      type === PICK_TROLLEY
+        ? pickPlan({
+            start,
+            stance,
+            slot,
+            axis: this.world.trolleyPose(station ?? "")?.theta ?? num(p["stanceTheta"])! + Math.PI / 2,
+            onward,
+          })
+        : dropPlan({
+            start,
+            slot,
+            axis: num(p["dockTheta"])!,
+            exit: stance,
+            exitDistance: num(p["exitDist"]) ?? 0,
+          });
+    const trolleyTheta = num(p["trolleyTheta"]);
+    if (type === DROP_TROLLEY && station !== undefined && trolleyTheta !== undefined) {
+      this.dropThetas.set(station, trolleyTheta);
     }
-    this.startDriving(0, 0, true);
-    let x = start.x;
-    let y = start.y;
-    let theta = start.theta;
-    let leg = 0;
     const step = 0.2;
-    const dropTheta = type === DROP_TROLLEY ? num(p["trolleyTheta"]) : undefined;
+    const ticks = simulate(start, legs, { driveSpeed: TROLLEY_DRIVE_MPS, turnSpeed: TROLLEY_TURN_RPS, step });
+    this.startDriving(0, 0, true);
+    let i = 0;
+    let at = { x: start.x, y: start.y };
     const timer = setInterval(() => {
-      const current = legs[leg];
-      if (!current) {
+      const tick = ticks[i];
+      if (!tick) {
         this.stopDriver(actionId);
         return;
       }
-      // Load steps run once, in place: attach at the slot (pick), detach
-      // at the slot (drop) — so turns before/after happen in the right
-      // laden state instead of all at action end.
-      if (current.kind === "attach") {
+      i += 1;
+      // Load events happen in place, at the slot, after the robot has
+      // stood still mounting or unmounting.
+      if (tick.event === "attach") {
         this.doAttach(station);
-        leg += 1;
         return;
       }
-      if (current.kind === "detach") {
-        this.doDetach(station, dropTheta);
-        leg += 1;
+      if (tick.event === "detach") {
+        // parked on its long axis; a trolley is the same both ways round
+        this.doDetach(station, ((tick.theta % Math.PI) + Math.PI) % Math.PI);
         return;
       }
-      if (current.kind === "turn") {
-        const remaining = shortTurn(theta, current.to);
-        const move = Math.sign(remaining) * Math.min(Math.abs(remaining), TROLLEY_TURN_RPS * step);
-        theta += move;
-        if (Math.abs(shortTurn(theta, current.to)) < 0.01) {
-          theta = current.to;
-          leg += 1;
-        }
-        this.publish(x, y, theta, 0, 0);
-      } else {
-        const dx = current.x - x;
-        const dy = current.y - y;
-        const dist = Math.hypot(dx, dy);
-        const move = Math.min(dist, TROLLEY_DRIVE_MPS * step);
-        const nx = dist === 0 ? x : x + (dx / dist) * move;
-        const ny = dist === 0 ? y : y + (dy / dist) * move;
-        this.updateBatteryState(nx - x, ny - y);
-        x = nx;
-        y = ny;
-        if (move >= dist - 1e-9) leg += 1;
-        this.publish(x, y, theta, Math.cos(theta) * TROLLEY_DRIVE_MPS, Math.sin(theta) * TROLLEY_DRIVE_MPS);
-      }
+      if (tick.moving) this.updateBatteryState(tick.x - at.x, tick.y - at.y);
+      at = { x: tick.x, y: tick.y };
+      const speed = tick.moving ? TROLLEY_DRIVE_MPS : 0;
+      this.publish(tick.x, tick.y, tick.theta, Math.cos(tick.theta) * speed, Math.sin(tick.theta) * speed);
     }, step * 1000);
     this.drivers.set(actionId, timer);
   }

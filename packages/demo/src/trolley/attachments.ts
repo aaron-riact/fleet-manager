@@ -7,6 +7,7 @@ import {
   TROLLEY_DURATION_MARGIN_S,
   TROLLEY_TURN_RPS,
 } from "./adapter.js";
+import { AXIS_CLEARANCE_M, MOUNT_SECONDS } from "./maneuver.js";
 
 export interface StationDock {
   station: string;
@@ -116,7 +117,9 @@ export function pickAttachments(site: Site, stationId: string): NodeActionAttach
       // half-turns plus the drive.
       const duration =
         Math.hypot(dock.x - node.x, dock.y - node.y) / TROLLEY_DRIVE_MPS +
-        3 * FULL_TURN_S +
+        4 * FULL_TURN_S +
+        MOUNT_SECONDS +
+        AXIS_CLEARANCE_M / TROLLEY_DRIVE_MPS +
         TROLLEY_DURATION_MARGIN_S;
       return {
         actionType: PICK_TROLLEY,
@@ -152,8 +155,10 @@ export function dropAttachments(site: Site, stationId: string): NodeActionAttach
       const exitDist = Math.min(1, Math.hypot(stance.x - dock.x, stance.y - dock.y));
       const duration =
         Math.hypot(dock.x - node.x, dock.y - node.y) / TROLLEY_DRIVE_MPS +
-        3 * FULL_TURN_S +
+        4 * FULL_TURN_S +
         exitDist / TROLLEY_DRIVE_MPS +
+        MOUNT_SECONDS +
+        2 * AXIS_CLEARANCE_M / TROLLEY_DRIVE_MPS +
         TROLLEY_DURATION_MARGIN_S;
       return {
         actionType: DROP_TROLLEY,
