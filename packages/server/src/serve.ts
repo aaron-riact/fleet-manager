@@ -334,12 +334,12 @@ export async function buildSiteContexts(
     fleet.master.registerConnectionStateChange((state, previous) => {
       log(`site ${name}: broker ${previous} -> ${state} (${via})`);
     });
-    // Keep the unsubscribe: a discarded one leaves the pose subscription
-    // live on a master the caller thinks it has stopped.
     // A one-way loop of N nodes deadlocks with N robots on it, so the
     // smallest one sets how many robots the site can run. Warned about, not
     // enforced: refusing robots is a decision for whoever runs the site.
     const fleetLimit = safeFleetSize(site);
+    // Keep the unsubscribe: a discarded one leaves the pose subscription
+    // live on a master the caller thinks it has stopped.
     const stopPoses = await watchRobots(fleet.master, undefined, (pose) => {
       const seenAt = Date.now();
       // Only a robot that was absent (new, or swept as stale) can change
