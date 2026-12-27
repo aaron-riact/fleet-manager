@@ -156,11 +156,13 @@ export interface Backend {
   bumpDemand(site: string, input: { zone: string; count: number }): Promise<{ zone: string; demand: number }>;
 }
 
+type StreamName = "poses" | "locks" | "orders" | "history" | "connections" | "demands";
+
 function watchStream<T>(
   baseUrl: string,
   token: string,
   site: string,
-  stream: "poses" | "locks" | "orders" | "history" | "connections" | "demands",
+  stream: StreamName,
   onEvent: (data: T) => void,
   openEventSource?: EventSourceFactory,
   onLost?: OnStreamLost,
@@ -223,23 +225,19 @@ export function createHttpBackend(
         probing = undefined;
       });
   };
-  const lostThen = (onLost?: OnStreamLost): OnStreamLost => () => {
-    onLost?.();
-    checkSession();
-  };
+  const watch = <T,>(site: string, stream: StreamName, onEvent: (data: T) => void, onLost?: OnStreamLost) =>
+    watchStream(baseUrl, token, site, stream, onEvent, openEventSource, () => {
+      onLost?.();
+      checkSession();
+    });
   return {
     listSites: () => fetchSites(baseUrl, token, fetchFn),
     getMap: (site: string) => fetchMap(baseUrl, token, site, fetchFn),
-    watchPoses: (site, onPose, onLost) =>
-      watchStream(baseUrl, token, site, "poses", onPose, openEventSource, lostThen(onLost)),
-    watchLocks: (site, onLocks, onLost) =>
-      watchStream(baseUrl, token, site, "locks", onLocks, openEventSource, lostThen(onLost)),
-    watchOrders: (site, onOrders, onLost) =>
-      watchStream(baseUrl, token, site, "orders", onOrders, openEventSource, lostThen(onLost)),
-    watchHistory: (site, onHistory, onLost) =>
-      watchStream(baseUrl, token, site, "history", onHistory, openEventSource, lostThen(onLost)),
-    watchConnections: (site, onConns, onLost) =>
-      watchStream(baseUrl, token, site, "connections", onConns, openEventSource, lostThen(onLost)),
+    watchPoses: (site, onPose, onLost) => watch(site, "poses", onPose, onLost),
+    watchLocks: (site, onLocks, onLost) => watch(site, "locks", onLocks, onLost),
+    watchOrders: (site, onOrders, onLost) => watch(site, "orders", onOrders, onLost),
+    watchHistory: (site, onHistory, onLost) => watch(site, "history", onHistory, onLost),
+    watchConnections: (site, onConns, onLost) => watch(site, "connections", onConns, onLost),
     dispatchOrder: async (site, input) => {
       ensureOnline();
       const res = await treatyApi(fetchFn).api.sites({ name: site }).orders.post({
@@ -323,8 +321,7 @@ export function createHttpBackend(
         );
       }
     },
-    watchDemands: (site, onDemands, onLost) =>
-      watchStream(baseUrl, token, site, "demands", onDemands, openEventSource, lostThen(onLost)),
+    watchDemands: (site, onDemands, onLost) => watch(site, "demands", onDemands, onLost),
     bumpDemand: async (site, input) => {
       ensureOnline();
       const res = await treatyApi(fetchFn).api.sites({ name: site }).demand.post(input);
