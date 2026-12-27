@@ -868,7 +868,7 @@ export function buildApp(
       // feed and server logs. A robot that is only parking is not busy:
       // the fleet cancels the park and drives this tour instead.
       const replacedParking = ctx.fleet.isParking(input.serialNumber);
-      if (ctx.fleet.isBusy(input.serialNumber) && !replacedParking) {
+      if (!ctx.fleet.canTakeWork(input.serialNumber)) {
         throw Object.assign(
           new Error(`robot ${input.serialNumber} is busy — wait or cancel first`),
           { status: 409 },

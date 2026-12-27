@@ -11,7 +11,7 @@ function siteWith(state: { busy: boolean; parking: boolean }) {
     site: { name: "coalescent", nodes: [], links: [] },
     poses: new Map(),
     fleet: {
-      isBusy: () => state.busy,
+      canTakeWork: () => !state.busy || state.parking,
       isParking: () => state.parking,
       dispatch: async (agv: { serialNumber: string }) => {
         dispatched.push(agv.serialNumber);
