@@ -200,13 +200,19 @@ export function createHttpBackend(
   openEventSource?: EventSourceFactory,
   options: HttpBackendOptions = {},
 ): Backend {
+  const treatyApi = (fetch: FetchFn) =>
+    treaty<FleetApi>(baseUrl, {
+      fetcher: fetch as typeof fetch,
+      headers: { authorization: `Bearer ${token}` },
+    });
   // EventSource hides the status that closed it. Ask the server whether
   // the token still holds: only a 401 ends the session, so a 500 or 403
   // leaves the operator logged in. Streams tend to die together, hence
   // one question for all of them.
   let probing: Promise<void> | undefined;
   const checkSession = () => {
-    probing ??= fetchFn(`${baseUrl}/api/me`, { headers: { authorization: `Bearer ${token}` } })
+    probing ??= treatyApi(fetchFn)
+      .api.me.get()
       .then((res) => {
         if (res.status === 401) options.onSessionEnded?.();
       })
@@ -221,11 +227,6 @@ export function createHttpBackend(
     onLost?.();
     checkSession();
   };
-  const treatyApi = (fetch: FetchFn) =>
-    treaty<FleetApi>(baseUrl, {
-      fetcher: fetch as typeof fetch,
-      headers: { authorization: `Bearer ${token}` },
-    });
   return {
     listSites: () => fetchSites(baseUrl, token, fetchFn),
     getMap: (site: string) => fetchMap(baseUrl, token, site, fetchFn),
