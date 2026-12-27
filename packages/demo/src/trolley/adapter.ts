@@ -9,7 +9,7 @@ import type {
   VirtualAgvAdapterOptions,
 } from "vda-5050-lib";
 import { TrolleyWorld } from "./world.js";
-import { dropPlan, pickPlan, simulate } from "./maneuver.js";
+import { axisAngle, dropPlan, pickPlan, simulate } from "./maneuver.js";
 import type { MotionStyle, Point, Tick } from "./maneuver.js";
 
 export const PICK_TROLLEY = "pickTrolley";
@@ -385,8 +385,7 @@ export class TrolleyAdapter extends VirtualAgvAdapter {
         return;
       }
       if (tick.event === "detach") {
-        // parked on its long axis; a trolley is the same both ways round
-        this.doDetach(station, ((tick.theta % Math.PI) + Math.PI) % Math.PI);
+        this.doDetach(station, axisAngle(tick.theta));
         return;
       }
       if (tick.moving) this.updateBatteryState(tick.x - at.x, tick.y - at.y);

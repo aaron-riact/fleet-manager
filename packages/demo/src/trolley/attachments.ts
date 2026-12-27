@@ -8,7 +8,7 @@ import {
   TROLLEY_DURATION_MARGIN_S,
   TROLLEY_TURN_RPS,
 } from "./adapter.js";
-import { AXIS_CLEARANCE_M, MOUNT_SECONDS } from "./maneuver.js";
+import { AXIS_CLEARANCE_M, MOUNT_SECONDS, axisAngle } from "./maneuver.js";
 
 export interface StationDock {
   station: string;
@@ -62,19 +62,12 @@ export function stationDock(site: Site, stationId: string): StationDock | undefi
   const pick = stanceFor(site, stationId, "pickup");
   const drop = stanceFor(site, stationId, "dropoff");
   if (!pick && !drop) return undefined;
-  // Rectangles are π-symmetric: normalize so equivalent angles compare
-  // (and test) equal.
-  const norm = (t: number): number => {
-    let v = t % Math.PI;
-    if (v < 0) v += Math.PI;
-    return v;
-  };
   if (pick && drop) {
     return {
       station: pick.station,
       x: drop.x,
       y: drop.y,
-      theta: norm(Math.atan2(drop.y - pick.y, drop.x - pick.x) + Math.PI / 2),
+      theta: axisAngle(Math.atan2(drop.y - pick.y, drop.x - pick.x) + Math.PI / 2),
     };
   }
   const a = (pick ?? drop)!;
@@ -82,7 +75,7 @@ export function stationDock(site: Site, stationId: string): StationDock | undefi
     station: a.station,
     x: a.x + Math.cos(a.theta) * TROLLEY_AHEAD_M,
     y: a.y + Math.sin(a.theta) * TROLLEY_AHEAD_M,
-    theta: norm(a.theta + Math.PI / 2),
+    theta: axisAngle(a.theta + Math.PI / 2),
   };
 }
 

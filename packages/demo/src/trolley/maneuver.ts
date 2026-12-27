@@ -64,6 +64,12 @@ const along = (from: Point, theta: number, d: number): Point => ({
   y: from.y + Math.sin(theta) * d,
 });
 
+/** A long-axis angle in [0, π): a trolley is the same both ways round. */
+export function axisAngle(theta: number): number {
+  const a = theta % Math.PI;
+  return a < 0 ? a + Math.PI : a;
+}
+
 /** Absolute angle between two headings, in [0, π]. */
 function angleBetween(a: number, b: number): number {
   const d = Math.abs((((b - a) % (2 * Math.PI)) + 3 * Math.PI) % (2 * Math.PI) - Math.PI);
