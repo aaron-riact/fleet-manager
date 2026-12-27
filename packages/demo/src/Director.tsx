@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { bootFleet } from "./fleet";
 import { loopFrom } from "./scenario";
 import { watchConnections, watchRobots } from "@fleet-manager/vda";
-import { addDemand, checkStation, checkStationPair, consumeDemand, demandList, freeSpot, nextTaskId, occupiedSpots, parkRoute, pumpSiteTasks } from "@fleet-manager/core";
+import { addDemand, checkStation, checkStationPair, demandList, freeSpot, nextTaskId, occupiedSpots, parkRoute, pumpSiteTasks, refundDemand, requestTask } from "@fleet-manager/core";
 import { diffLocks, formatLockEvent } from "./lockEvents";
 import type { DemoFleet } from "./fleet";
 import type { RobotConnection, RobotPose } from "@fleet-manager/vda";
@@ -207,10 +207,9 @@ function DirectorWorld({ siteName, onNavigate }: { siteName: string; onNavigate:
         const task = tasksRef.current.get(taskId);
         if (!task) throw new Error("unknown task");
         if (task.status === "requested") {
-          // Only a request that actually took a unit gives one back; see
-          // the server's withdraw path.
-          if (task.zone !== undefined && task.holdsDemand) {
-            demandsRef.current = addDemand(demandsRef.current, task.zone, 1);
+          const refund = refundDemand(demandsRef.current, task);
+          if (refund) {
+            demandsRef.current = refund;
             backend.emitDemands(demandList(demandsRef.current));
           }
           tasksRef.current.delete(taskId);
@@ -228,24 +227,13 @@ function DirectorWorld({ siteName, onNavigate }: { siteName: string; onNavigate:
         if (input.zone !== undefined && !input.zone) {
           throw new Error("zone must be a non-empty string");
         }
-        // Take the unit first: whether one was there decides what a
-        // withdrawal may hand back.
-        let holdsDemand = false;
-        if (input.zone !== undefined) {
-          const taken = consumeDemand(demandsRef.current, input.zone);
-          holdsDemand = taken.took;
-          demandsRef.current = taken.counts;
-          backend.emitDemands(demandList(demandsRef.current));
+        const { task, counts } = requestTask(demandsRef.current, input);
+        if (task.zone !== undefined) {
+          demandsRef.current = counts;
+          backend.emitDemands(demandList(counts));
         }
-        const id = nextTaskId();
-        tasksRef.current.set(id, {
-          id,
-          dropoff: input.dropoff,
-          ...(input.zone === undefined ? {} : { zone: input.zone, holdsDemand }),
-          status: "requested",
-          createdAt: Date.now(),
-        });
-        return { taskId: id };
+        tasksRef.current.set(task.id, task);
+        return { taskId: task.id };
       },
       attachPickup: async (_site, taskId, input) => {
         const task = tasksRef.current.get(taskId);
