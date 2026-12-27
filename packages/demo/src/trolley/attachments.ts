@@ -1,10 +1,6 @@
 import { findStation } from "@fleet-manager/core";
 import type { NodeActionAttachment, Site } from "@fleet-manager/core";
-import {
-  DROP_TROLLEY,
-  PICK_TROLLEY,
-  TROLLEY_AHEAD_M,
-} from "./adapter.js";
+import { DROP_TROLLEY, PICK_TROLLEY, TROLLEY_AHEAD_M } from "./adapter.js";
 import { axisAngle } from "./maneuver.js";
 
 export interface StationDock {
@@ -81,12 +77,10 @@ export function stationEntry(site: Site, stationId: string): string | undefined 
   return findStation(site, stationId)?.entry;
 }
 
-/** The station's entry node, when it is posed for the role. */
-function workAt(site: Site, stationId: string, role: "pickup" | "dropoff") {
-  const stance = stanceFor(site, stationId, role);
+/** The station's stance for a role, when it also has an entry node to work from. */
+function workStance(site: Site, stationId: string, role: "pickup" | "dropoff"): Stance | undefined {
   const entry = stationEntry(site, stationId);
-  const node = entry === undefined ? undefined : site.nodes.find((n) => n.id === entry);
-  return stance && node ? { stance, node } : undefined;
+  return site.nodes.some((n) => n.id === entry) ? stanceFor(site, stationId, role) : undefined;
 }
 
 /**
@@ -95,53 +89,46 @@ function workAt(site: Site, stationId: string, role: "pickup" | "dropoff") {
  * run at whichever the robot reached first.
  */
 export function pickAttachments(site: Site, stationId: string): NodeActionAttachment[] {
-  const at = workAt(site, stationId, "pickup");
-  if (!at) return [];
-  return [at.stance]
-    .map((stance) => ({ stance, dock: stationDock(site, stance.station)! }))
-    .map(({ stance, dock }) => {
-      return {
-        actionType: PICK_TROLLEY,
-        actionParameters: [
-          { key: "station", value: stance.station },
-          { key: "stanceX", value: stance.x },
-          { key: "stanceY", value: stance.y },
-          { key: "stanceTheta", value: stance.theta },
-          { key: "dockX", value: dock.x },
-          { key: "dockY", value: dock.y },
-        ],
-        blockingType: "HARD",
-      };
-    });
+  const stance = workStance(site, stationId, "pickup");
+  if (!stance) return [];
+  const dock = stationDock(site, stationId)!;
+  return [
+    {
+      actionType: PICK_TROLLEY,
+      actionParameters: [
+        { key: "station", value: stance.station },
+        { key: "stanceX", value: stance.x },
+        { key: "stanceY", value: stance.y },
+        { key: "stanceTheta", value: stance.theta },
+        { key: "dockX", value: dock.x },
+        { key: "dockY", value: dock.y },
+      ],
+      blockingType: "HARD",
+    },
+  ];
 }
 
 /** Drop work for one station, to ride its entry node (see pickAttachments). */
 export function dropAttachments(site: Site, stationId: string): NodeActionAttachment[] {
-  const at = workAt(site, stationId, "dropoff");
+  const at = workStance(site, stationId, "dropoff");
   if (!at) return [];
-  return [at.stance]
-    .map((stance) => ({
-      stance: stanceFor(site, stance.station, "pickup") ?? stance,
-      dock: stationDock(site, stance.station)!,
-    }))
-    .map(({ stance, dock }) => {
-      // Drive to the slot, detach, face the pick triangle, exit toward
-      // it, face onward — worst case three half-turns plus the drive.
-      // The stance here is the pick triangle (exit reference), not the
-      // drop diamond the slot sits on.
-      const exitDist = Math.min(1, Math.hypot(stance.x - dock.x, stance.y - dock.y));
-      return {
-        actionType: DROP_TROLLEY,
-        actionParameters: [
-          { key: "station", value: stance.station },
-          { key: "stanceX", value: stance.x },
-          { key: "stanceY", value: stance.y },
-          { key: "dockX", value: dock.x },
-          { key: "dockY", value: dock.y },
-          { key: "dockTheta", value: dock.theta },
-          { key: "exitDist", value: exitDist },
-        ],
-        blockingType: "HARD",
-      };
-    });
+  // The robot leaves toward the pick triangle, not the drop diamond the
+  // slot sits on.
+  const stance = stanceFor(site, stationId, "pickup") ?? at;
+  const dock = stationDock(site, stationId)!;
+  return [
+    {
+      actionType: DROP_TROLLEY,
+      actionParameters: [
+        { key: "station", value: stance.station },
+        { key: "stanceX", value: stance.x },
+        { key: "stanceY", value: stance.y },
+        { key: "dockX", value: dock.x },
+        { key: "dockY", value: dock.y },
+        { key: "dockTheta", value: dock.theta },
+        { key: "exitDist", value: Math.min(1, Math.hypot(stance.x - dock.x, stance.y - dock.y)) },
+      ],
+      blockingType: "HARD",
+    },
+  ];
 }
