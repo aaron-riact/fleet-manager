@@ -300,10 +300,12 @@ export class Fleet {
     if (waypoints.length === 0) throw new Error("dispatch needs at least one waypoint");
     const serial = agvId.serialNumber ?? "unknown";
     const existing = this.activeOrders.get(serial);
-    if (this.preempting.has(serial) || (existing && !this.parkTours.has(serial))) {
-      // mid-replacement, the park it still shows is on its way out
-      const holder = this.preempting.has(serial) || !existing ? "new work" : `order ${existing.orderId}`;
-      throw new Error(`robot ${serial} is busy with ${holder} — wait or cancel first`);
+    // mid-replacement, the park it still shows is on its way out
+    if (this.preempting.has(serial)) {
+      throw new Error(`robot ${serial} is busy with new work — wait or cancel first`);
+    }
+    if (existing && !this.parkTours.has(serial)) {
+      throw new Error(`robot ${serial} is busy with order ${existing.orderId} — wait or cancel first`);
     }
     if (this.isParking(serial)) {
       // Parking is not work: stop it, then drive the tour from where the
