@@ -283,6 +283,11 @@ export class Fleet {
     );
   }
 
+  /** True when dispatch would accept a tour: the robot is free, or only parking. */
+  canTakeWork(serialNumber: string): boolean {
+    return !this.isBusy(serialNumber) || this.isParking(serialNumber);
+  }
+
   /**
    * Dispatch a tour. Resolves with the order id when the tour completes —
    * the key into orderHistory() for whatever assigned the work.

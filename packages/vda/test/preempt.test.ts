@@ -54,12 +54,14 @@ describe("parking gives way to work", () => {
     parkRide.catch(() => {});
     await settle();
     expect(fleet.isParking("p-1")).toBe(true);
+    expect(fleet.canTakeWork("p-1")).toBe(true);
 
     const work = fleet.dispatch(r, [{ nodeId: "a", x: 0, y: 0 }]);
     work.catch(() => {});
     // taken at once: not parking any more, and busy for anyone else
     expect(fleet.isParking("p-1")).toBe(false);
     expect(fleet.isBusy("p-1")).toBe(true);
+    expect(fleet.canTakeWork("p-1")).toBe(false);
     await settle();
     expect(held.cancels).toHaveLength(1);
     expect(held.orders).toHaveLength(1);
