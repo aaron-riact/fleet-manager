@@ -4,6 +4,7 @@ import type { AgvId, ClientOptions } from "vda-5050-lib";
 import { buildLocks } from "@fleet-manager/core";
 import { Fleet } from "../src/fleet.js";
 import { MemoryHub, attachMemoryTransport } from "../src/fakeMqtt.js";
+import { pollFor } from "./helpers.js";
 
 const options: ClientOptions = {
   interfaceName: "action-failure-test",
@@ -38,14 +39,6 @@ const failingDrop = {
     { key: "loadType", value: "EPAL" },
   ],
 };
-
-async function pollFor(label: string, cond: () => boolean, timeoutMs: number): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!cond()) {
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${label}`);
-    await new Promise((r) => setTimeout(r, 50));
-  }
-}
 
 describe("failed blocking actions", () => {
   test("the dead tour has let go of the graph before onOrderDone fires", async () => {

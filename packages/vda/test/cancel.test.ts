@@ -5,6 +5,7 @@ import { ActionStatus } from "vda-5050-lib";
 import { buildLocks } from "@fleet-manager/core";
 import { Fleet } from "../src/fleet.js";
 import { MemoryHub, attachMemoryTransport } from "../src/fakeMqtt.js";
+import { pollFor } from "./helpers.js";
 
 const options: ClientOptions = {
   interfaceName: "cancel-test",
@@ -31,14 +32,6 @@ const tour = [
   { nodeId: "b", x: 30, y: 0 },
   { nodeId: "c", x: 60, y: 0 },
 ];
-
-async function pollFor(label: string, cond: () => boolean, timeoutMs: number): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!cond()) {
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${label}`);
-    await new Promise((r) => setTimeout(r, 100));
-  }
-}
 
 /** Rejects if `promise` has not settled in time, so a hang fails the test. */
 function within<T>(label: string, promise: Promise<T>, timeoutMs: number): Promise<T> {

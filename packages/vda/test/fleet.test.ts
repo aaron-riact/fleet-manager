@@ -8,6 +8,7 @@ import type { ActiveOrder } from "../src/fleet.js";
 import { watchRobots } from "../src/robots.js";
 import type { RobotPose } from "../src/robots.js";
 import { MemoryHub, attachMemoryTransport } from "../src/fakeMqtt.js";
+import { pollFor } from "./helpers.js";
 
 const options: ClientOptions = {
   interfaceName: "fleet-test",
@@ -29,14 +30,6 @@ async function startAgv(hub: MemoryHub, id: AgvId, x: number, y: number) {
   attachMemoryTransport(controller, hub);
   await controller.start();
   return controller;
-}
-
-async function pollFor(label: string, cond: () => boolean, timeoutMs: number): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!cond()) {
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${label}`);
-    await new Promise((r) => setTimeout(r, 100));
-  }
 }
 
 describe("Fleet dispatch with locks", () => {
