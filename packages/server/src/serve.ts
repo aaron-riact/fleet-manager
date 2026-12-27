@@ -257,6 +257,7 @@ export async function buildSiteContexts(
     // Park resolves on arrival, so without this two completions could aim
     // two robots at the same spot.
     const parkingTargets = new Map<string, string>();
+    const pump = () => pumpSiteTasks({ site, fleet: fleet.fleet, poses, tasks, demands, poseTtlMs });
     const fleet = await bootSiteFleet(
       site,
       interfaceName,
@@ -267,7 +268,7 @@ export async function buildSiteContexts(
         onOrders: (orders) => {
           for (const send of [...orderSubs]) send(orders);
           // A lifecycle end frees a robot — the moment queued tasks move.
-          pumpSiteTasks({ site, fleet: fleet.fleet, poses, tasks, demands, poseTtlMs });
+          pump();
         },
         onHistory: (history) => {
           for (const send of [...historySubs]) send(history);
@@ -278,7 +279,7 @@ export async function buildSiteContexts(
           // parking marks the robot busy the moment it dispatches, so
           // leaving the pump until then sent it to a spot and back between
           // every job. The isBusy check below sees whatever it took.
-          pumpSiteTasks({ site, fleet: fleet.fleet, poses, tasks, demands, poseTtlMs });
+          pump();
           // Finished tours clear the graph into parking, like the source:
           // idle robots wait off-graph holding nothing instead of sitting
           // on nodes other tours must route around. Skipped with no
@@ -356,7 +357,7 @@ export async function buildSiteContexts(
       // A robot coming back into view is the other way work becomes
       // assignable. Without this a task queued while every robot was
       // busy or silent waits for an unrelated order to end.
-      if (!wasKnown) pumpSiteTasks({ site, fleet: fleet.fleet, poses, tasks, demands, poseTtlMs });
+      if (!wasKnown) pump();
       // Only on arrival, so a crowded site is warned about once per robot
       // too many, not on every state frame.
       if (!wasKnown && fleetLimit && poses.size > fleetLimit.robots) {
