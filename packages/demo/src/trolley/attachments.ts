@@ -163,7 +163,6 @@ export function dropAttachments(site: Site, stationId: string): NodeActionAttach
           { key: "dockX", value: dock.x },
           { key: "dockY", value: dock.y },
           { key: "dockTheta", value: dock.theta },
-          { key: "trolleyTheta", value: dock.theta },
           { key: "exitDist", value: exitDist },
           { key: "duration", value: duration },
         ],

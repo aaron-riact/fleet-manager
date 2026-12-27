@@ -83,8 +83,6 @@ export class TrolleyAdapter extends VirtualAgvAdapter {
   private readonly motionStyle: (serialNumber: string) => MotionStyle;
   private carried: string | undefined;
   private readonly drivers = new Map<string, ReturnType<typeof setInterval>>();
-  /** Park angle per in-flight drop, keyed by station. */
-  private readonly dropThetas = new Map<string, number>();
 
   constructor(controller: AgvController, options: TrolleyAdapterOptions, debug: AgvAdapterDebugger) {
     super(controller, options, debug);
@@ -227,7 +225,6 @@ export class TrolleyAdapter extends VirtualAgvAdapter {
         dockX: (v) => num(v) !== undefined,
         dockY: (v) => num(v) !== undefined,
         dockTheta: (v) => num(v) !== undefined,
-        trolleyTheta: (v) => num(v) !== undefined,
         exitDist: (v) => num(v) !== undefined && (v as number) >= 0,
         duration: (v) => v === undefined || num(v) !== undefined,
       },
@@ -248,7 +245,10 @@ export class TrolleyAdapter extends VirtualAgvAdapter {
         [ActionStatus.Running]: { durationTime: ["duration", 12], next: ActionStatus.Finished },
         [ActionStatus.Finished]: {
           resultDescription: () => "dropTrolley finished",
-          linkedState: (context) => this.finishDrop(str(params(context.action)["station"])),
+          linkedState: (context) => {
+            const p = params(context.action);
+            return this.finishDrop(str(p["station"]), num(p["dockTheta"]) ?? 0);
+          },
         },
         [ActionStatus.Failed]: {
           errorDescription: () => "dropTrolley failed",
@@ -302,18 +302,15 @@ export class TrolleyAdapter extends VirtualAgvAdapter {
     return { loads: [this.trolleyLoad(picked)] };
   }
 
-  private finishDrop(station: string | undefined): { loads: Load[] } {
+  private finishDrop(station: string | undefined, theta: number): { loads: Load[] } {
     // Already detached mid-maneuver: nothing left to do.
     if (this.carried === undefined) return { loads: [] };
     const load = this.carried;
     this.carried = undefined;
     if (load === undefined) return { loads: [] };
     if (station !== undefined) {
-      // The trolley parks perpendicular to the stance facing: its long
-      // side faces the triangle. Captured at action start so the angle
-      // never depends on where the motion happened to end.
-      const theta = this.dropThetas.get(station) ?? 0;
-      this.dropThetas.delete(station);
+      // Parked at the slot's own angle, so it never depends on where the
+      // motion happened to end.
       try {
         this.world.place(station, load, theta);
       } catch {
@@ -362,8 +359,6 @@ export class TrolleyAdapter extends VirtualAgvAdapter {
     const start = { ...this.vehicleState.position };
     const station = str(p["station"]);
     const serial = this.controller.agvId.serialNumber ?? "unknown";
-    const trolleyTheta = num(p["trolleyTheta"]);
-    if (station !== undefined && trolleyTheta !== undefined) this.dropThetas.set(station, trolleyTheta);
     this.startDriving(0, 0, true);
     let i = 0;
     let at = { x: start.x, y: start.y };
