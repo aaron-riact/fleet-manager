@@ -70,9 +70,7 @@ export function parkRoute(
   spot: { id: string; x: number; y: number; entry?: string },
 ): Array<{ nodeId: string; x: number; y: number }> | undefined {
   const nodes = new Map(site.nodes.map((n) => [n.id, n]));
-  const endId =
-    (spot.entry && nodes.has(spot.entry) ? spot.entry : undefined) ??
-    nearestNode(site, spot.x, spot.y);
+  const endId = entryNode(site, spot);
   const startId = nearestNode(site, from.x, from.y);
   if (!endId || !startId) return undefined;
   const path = shortestPath(site, startId, endId);
@@ -81,6 +79,15 @@ export function parkRoute(
     const node = nodes.get(id)!;
     return { nodeId: node.id, x: node.x, y: node.y };
   });
+}
+
+/**
+ * The graph node an off-graph point (station, parking spot) attaches to:
+ * its authored entry when that is a known node, else the nearest one.
+ */
+export function entryNode(site: Site, at: { x: number; y: number; entry?: string }): string | undefined {
+  if (at.entry && site.nodes.some((n) => n.id === at.entry)) return at.entry;
+  return nearestNode(site, at.x, at.y);
 }
 
 /**
