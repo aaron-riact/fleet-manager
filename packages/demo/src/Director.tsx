@@ -144,7 +144,7 @@ function DirectorWorld({ siteName, onNavigate }: { siteName: string; onNavigate:
         // not awaited; how it goes rides the orders and history feeds. A
         // robot that is only parking takes it, its park cancelled.
         const replacedParking = svc.isParking(input.serialNumber);
-        if (svc.isBusy(input.serialNumber) && !replacedParking) {
+        if (!svc.canTakeWork(input.serialNumber)) {
           throw new Error(`robot ${input.serialNumber} is busy — wait or cancel first`);
         }
         const tour = manualTour(demoSite, input);
