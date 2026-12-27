@@ -172,8 +172,8 @@ export class Fleet {
   private readonly parking = new Set<string>();
   /** The promise of each free-drive park, to wait on when new work replaces it. */
   private readonly parkRides = new Map<string, Promise<void>>();
-  /** Robots whose active locked tour only takes them to a parking spot, by order. */
-  private readonly parkTours = new Map<string, object>();
+  /** The ride of each robot whose active locked tour only takes it to a parking spot. */
+  private readonly parkTours = new Map<string, Promise<string>>();
   /** Robots whose parking is being cancelled for new work: taken, not free. */
   private readonly preempting = new Set<string>();
   private readonly history: OrderHistory[] = [];
@@ -346,10 +346,9 @@ export class Fleet {
     const ride = this.lockedDispatch(agvId, points, { exits: Boolean(exitTarget) });
     if (!opts.park) return ride;
     // a park tour: new work may replace it (see isParking)
-    const marker = {};
-    this.parkTours.set(serial, marker);
+    this.parkTours.set(serial, ride);
     const clear = () => {
-      if (this.parkTours.get(serial) === marker) this.parkTours.delete(serial);
+      if (this.parkTours.get(serial) === ride) this.parkTours.delete(serial);
     };
     ride.then(clear, clear);
     return ride;
