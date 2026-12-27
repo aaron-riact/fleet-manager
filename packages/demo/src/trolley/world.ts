@@ -14,6 +14,12 @@ export interface TrolleyPose {
   theta: number;
 }
 
+/** A robot standing still to lift or lower the trolley at a station. */
+export interface TrolleyWork {
+  activity: "mounting" | "unmounting";
+  station: string;
+}
+
 /**
  * Demo world state: which trolley sits at which station (with its angle),
  * and which robot carries what. The navigation framework never sees this —
@@ -21,12 +27,6 @@ export interface TrolleyPose {
  * attachments builder only reads site geometry. Stations are
  * site-location ids; carriers are robot serial numbers.
  */
-/** A robot standing still to lift or lower the trolley at a station. */
-export interface TrolleyWork {
-  activity: "mounting" | "unmounting";
-  station: string;
-}
-
 export class TrolleyWorld {
   private readonly atStation = new Map<string, TrolleyPose>();
   private readonly onRobot = new Map<string, { carrier: string; theta: number }>();
