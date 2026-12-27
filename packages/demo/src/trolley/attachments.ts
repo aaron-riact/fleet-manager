@@ -4,11 +4,8 @@ import {
   DROP_TROLLEY,
   PICK_TROLLEY,
   TROLLEY_AHEAD_M,
-  TROLLEY_DRIVE_MPS,
-  TROLLEY_DURATION_MARGIN_S,
-  TROLLEY_TURN_RPS,
 } from "./adapter.js";
-import { AXIS_CLEARANCE_M, MOUNT_SECONDS, axisAngle } from "./maneuver.js";
+import { axisAngle } from "./maneuver.js";
 
 export interface StationDock {
   station: string;
@@ -92,8 +89,6 @@ function workAt(site: Site, stationId: string, role: "pickup" | "dropoff") {
   return stance && node ? { stance, node } : undefined;
 }
 
-const FULL_TURN_S = Math.PI / TROLLEY_TURN_RPS;
-
 /**
  * Pick work for one station, to ride its entry node. Built per station,
  * not per node: two stations can share an entry, and work for both would
@@ -102,19 +97,9 @@ const FULL_TURN_S = Math.PI / TROLLEY_TURN_RPS;
 export function pickAttachments(site: Site, stationId: string): NodeActionAttachment[] {
   const at = workAt(site, stationId, "pickup");
   if (!at) return [];
-  const { node } = at;
   return [at.stance]
     .map((stance) => ({ stance, dock: stationDock(site, stance.station)! }))
     .map(({ stance, dock }) => {
-      // Drive to the triangle, face its pointing, drive to the trolley,
-      // match its angle, attach, face onward — worst case three
-      // half-turns plus the drive.
-      const duration =
-        Math.hypot(dock.x - node.x, dock.y - node.y) / TROLLEY_DRIVE_MPS +
-        4 * FULL_TURN_S +
-        MOUNT_SECONDS +
-        AXIS_CLEARANCE_M / TROLLEY_DRIVE_MPS +
-        TROLLEY_DURATION_MARGIN_S;
       return {
         actionType: PICK_TROLLEY,
         actionParameters: [
@@ -124,7 +109,6 @@ export function pickAttachments(site: Site, stationId: string): NodeActionAttach
           { key: "stanceTheta", value: stance.theta },
           { key: "dockX", value: dock.x },
           { key: "dockY", value: dock.y },
-          { key: "duration", value: duration },
         ],
         blockingType: "HARD",
       };
@@ -135,7 +119,6 @@ export function pickAttachments(site: Site, stationId: string): NodeActionAttach
 export function dropAttachments(site: Site, stationId: string): NodeActionAttachment[] {
   const at = workAt(site, stationId, "dropoff");
   if (!at) return [];
-  const { node } = at;
   return [at.stance]
     .map((stance) => ({
       stance: stanceFor(site, stance.station, "pickup") ?? stance,
@@ -147,13 +130,6 @@ export function dropAttachments(site: Site, stationId: string): NodeActionAttach
       // The stance here is the pick triangle (exit reference), not the
       // drop diamond the slot sits on.
       const exitDist = Math.min(1, Math.hypot(stance.x - dock.x, stance.y - dock.y));
-      const duration =
-        Math.hypot(dock.x - node.x, dock.y - node.y) / TROLLEY_DRIVE_MPS +
-        4 * FULL_TURN_S +
-        exitDist / TROLLEY_DRIVE_MPS +
-        MOUNT_SECONDS +
-        2 * AXIS_CLEARANCE_M / TROLLEY_DRIVE_MPS +
-        TROLLEY_DURATION_MARGIN_S;
       return {
         actionType: DROP_TROLLEY,
         actionParameters: [
@@ -164,7 +140,6 @@ export function dropAttachments(site: Site, stationId: string): NodeActionAttach
           { key: "dockY", value: dock.y },
           { key: "dockTheta", value: dock.theta },
           { key: "exitDist", value: exitDist },
-          { key: "duration", value: duration },
         ],
         blockingType: "HARD",
       };

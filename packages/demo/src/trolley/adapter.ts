@@ -15,11 +15,9 @@ import type { MotionStyle, Point, Tick } from "./maneuver.js";
 export const PICK_TROLLEY = "pickTrolley";
 export const DROP_TROLLEY = "dropTrolley";
 
-/** Shared maneuver speeds so attachments can estimate action durations. */
-export const TROLLEY_DRIVE_MPS = 1;
-export const TROLLEY_TURN_RPS = Math.PI / 2;
-/** Slack between the motion plan and the action's Running duration. */
-export const TROLLEY_DURATION_MARGIN_S = 4;
+/** Maneuver speeds. */
+const TROLLEY_DRIVE_MPS = 1;
+const TROLLEY_TURN_RPS = Math.PI / 2;
 /** Seconds per maneuver tick. */
 const MANEUVER_STEP_S = 0.2;
 /** The virtual adapter's Initializing phase, before Running starts. */
@@ -70,9 +68,8 @@ function params(action: ActionContext["action"]): Record<string, unknown> {
  *
  * Motion model: while a pick/drop action runs, a small driver advances a
  * scripted leg plan on its own interval and publishes each step, so the
- * map sees the maneuver as ordinary position reports. The plan always
- * finishes before the action's Running duration expires (the attachments
- * builder sizes it with margin); whichever ends first stops the driver.
+ * map sees the maneuver as ordinary position reports. The plan sets the
+ * action's Running duration; whichever ends first stops the driver.
  *
  * Load bookkeeping is our own `carried` flag — the base adapter's private
  * load state is unreachable from a subclass, and the `loads` array we
