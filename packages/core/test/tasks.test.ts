@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { MAX_RETAINED_TASKS, pumpSiteTasks } from "../src/tasks.js";
+import { MAX_RETAINED_TASKS, pumpSiteTasks, refundDemand, requestTask } from "../src/tasks.js";
 import type { TaskPump, TaskView } from "../src/tasks.js";
 import type { Site } from "../src/site.js";
 
@@ -284,5 +284,28 @@ describe("pumpSiteTasks", () => {
     // and every task still went out, one per robot
     expect([...tasks.values()].every((t) => t.status === "assigned")).toBe(true);
     expect(new Set([...tasks.values()].map((t) => t.assignee)).size).toBe(4);
+  });
+});
+
+describe("requested tasks and demand", () => {
+  test("a request takes a unit, and withdrawing it gives that unit back", () => {
+    const { task, counts } = requestTask({ dock: 2 }, { dropoff: "B", zone: "dock" });
+    expect(task).toMatchObject({ dropoff: "B", zone: "dock", holdsDemand: true, status: "requested" });
+    expect(counts).toEqual({ dock: 1 });
+    expect(refundDemand(counts, task)).toEqual({ dock: 2 });
+  });
+
+  test("a request against a zone at zero holds nothing to give back", () => {
+    const { task, counts } = requestTask({ dock: 0 }, { dropoff: "B", zone: "dock" });
+    expect(task.holdsDemand).toBe(false);
+    expect(counts).toEqual({ dock: 0 });
+    expect(refundDemand(counts, task)).toBeUndefined();
+  });
+
+  test("a request without a zone leaves demand alone", () => {
+    const { task, counts } = requestTask({ dock: 1 }, { dropoff: "B" });
+    expect(task.zone).toBeUndefined();
+    expect(counts).toEqual({ dock: 1 });
+    expect(refundDemand(counts, task)).toBeUndefined();
   });
 });

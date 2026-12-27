@@ -2,6 +2,7 @@ import { shortestPath } from "./plan.js";
 import { findStation, stationNode } from "./stations.js";
 import { isFresh } from "./poses.js";
 import type { NodeActionAttachment } from "./actions.js";
+import { addDemand, consumeDemand } from "./demand.js";
 import type { DemandCounts } from "./demand.js";
 import type { Site } from "./site.js";
 
@@ -81,6 +82,37 @@ let taskCounter = 1;
 /** Next task id (`task-N`, per process). */
 export function nextTaskId(): string {
   return `task-${taskCounter++}`;
+}
+
+/**
+ * A dropoff-only request, taking a unit of its zone's demand when there is
+ * one. The unit goes first: whether one was there decides what a withdrawal
+ * may hand back. The caller stores both the task and the new counts.
+ */
+export function requestTask(
+  counts: DemandCounts,
+  input: { dropoff: string; zone?: string },
+): { task: TaskView; counts: DemandCounts } {
+  const taken = input.zone === undefined ? undefined : consumeDemand(counts, input.zone);
+  return {
+    task: {
+      id: nextTaskId(),
+      dropoff: input.dropoff,
+      ...(taken ? { zone: input.zone, holdsDemand: taken.took } : {}),
+      status: "requested",
+      createdAt: Date.now(),
+    },
+    counts: taken?.counts ?? counts,
+  };
+}
+
+/**
+ * The counts after withdrawing a request, or undefined when it holds no
+ * unit: refunding one raised against a zone at zero would conjure demand
+ * nobody signalled.
+ */
+export function refundDemand(counts: DemandCounts, task: TaskView): DemandCounts | undefined {
+  return task.zone !== undefined && task.holdsDemand ? addDemand(counts, task.zone, 1) : undefined;
 }
 
 /** What the pump needs to know about a robot: maker, fix, freshness. */
