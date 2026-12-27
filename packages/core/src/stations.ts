@@ -1,4 +1,4 @@
-import { nearestNode } from "./plan.js";
+import { entryNode } from "./plan.js";
 import type { Site, SiteLocation } from "./site.js";
 
 /** A station by id, or undefined. Node ids never match: they are not stations. */
@@ -14,7 +14,6 @@ export function findStation(site: Pick<Site, "locations">, stationId: string): S
 export function stationNode(site: Site, stationId: string): string | undefined {
   const station = findStation(site, stationId);
   if (!station) return undefined;
-  if (station.entry !== undefined) return station.entry;
   const pose = station.pickPose ?? station.dropPose!;
-  return nearestNode(site, pose.x, pose.y);
+  return entryNode(site, { x: pose.x, y: pose.y, entry: station.entry });
 }
