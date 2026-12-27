@@ -1,3 +1,5 @@
+import type { TrolleyActivity } from "./maneuver.js";
+
 /**
  * Initial trolley layout per site (station/location ids). Deliberately
  * sparse: most stations start empty so picks there demo the failure path
@@ -16,7 +18,7 @@ export interface TrolleyPose {
 
 /** A robot standing still to lift or lower the trolley at a station. */
 export interface TrolleyWork {
-  activity: "mounting" | "unmounting";
+  activity: TrolleyActivity;
   station: string;
 }
 
