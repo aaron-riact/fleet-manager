@@ -134,12 +134,8 @@ export interface PumpWaypoint {
 export interface TaskPump {
   site: Site;
   fleet: {
-    isBusy(serial: string): boolean;
-    /**
-     * Only driving to a parking spot: not work, so the robot counts as free,
-     * and dispatch replaces the park. Absent means no robot is ever parking.
-     */
-    isParking?(serial: string): boolean;
+    /** Free, or only driving to a parking spot, which dispatch replaces. */
+    canTakeWork(serial: string): boolean;
     dispatch(
       agv: { manufacturer: string; serialNumber: string },
       waypoints: PumpWaypoint[],
@@ -226,7 +222,7 @@ function assignQueuedTasks({ site, fleet, poses, tasks, demands, poseTtlMs, atta
     let best: { serial: string; manufacturer: string; pose: TaskPose; d: number } | undefined;
     for (const [serial, pose] of poses) {
       if (!isFresh(pose, now, poseTtlMs)) continue;
-      if (fleet.isBusy(serial) && !fleet.isParking?.(serial)) continue;
+      if (!fleet.canTakeWork(serial)) continue;
       const d = (pose.x - pickup.x) ** 2 + (pose.y - pickup.y) ** 2;
       if (!best || d < best.d) best = { serial, manufacturer: pose.manufacturer, pose, d };
     }

@@ -37,7 +37,7 @@ function setup(over: Partial<TaskPump> = {}) {
   const busy = new Set<string>();
   let failWith: unknown;
   const fleet = {
-    isBusy: (serial: string) => busy.has(serial),
+    canTakeWork: (serial: string) => !busy.has(serial),
     dispatch: async (agv: { serialNumber: string }, waypoints: Array<{ nodeId: string }>) => {
       calls.push({ serial: agv.serialNumber, waypoints });
       if (failWith) throw failWith;
@@ -151,7 +151,7 @@ describe("pumpSiteTasks", () => {
     });
     busy.add("near");
     tasks.set("t1", queued("t1"));
-    pumpSiteTasks({ ...base, fleet: { ...base.fleet, isParking: (s) => parking.has(s) } });
+    pumpSiteTasks({ ...base, fleet: { ...base.fleet, canTakeWork: (s) => !busy.has(s) || parking.has(s) } });
     expect(tasks.get("t1")!.assignee).toBe("near");
     expect(calls.map((c) => c.serial)).toEqual(["near"]);
   });
@@ -262,7 +262,7 @@ describe("pumpSiteTasks", () => {
       demands: {},
       poseTtlMs: 30_000,
       fleet: {
-        isBusy: (serial) => busy.has(serial),
+        canTakeWork: (serial) => !busy.has(serial),
         dispatch: async (agv) => {
           busy.add(agv.serialNumber);
           depth += 1;
