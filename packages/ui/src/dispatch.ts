@@ -1,4 +1,4 @@
-import { nearestNode, shortestPath } from "@fleet-manager/core";
+import { entryNode, nearestNode, shortestPath } from "@fleet-manager/core";
 import type { MapLink, MapNode, Site } from "@fleet-manager/core";
 import type { DispatchWaypoint } from "./backend.js";
 
@@ -10,14 +10,6 @@ export interface Point {
 export interface TourEndpoint extends Point {
   /** Authored graph attachment; beats geometric nearest. */
   entry?: string;
-}
-
-function resolveNodeId(
-  site: Pick<Site, "nodes" | "links">,
-  end: TourEndpoint,
-): string | undefined {
-  if (end.entry && site.nodes.some((n) => n.id === end.entry)) return end.entry;
-  return nearestNode({ name: "", nodes: site.nodes, links: site.links }, end.x, end.y);
 }
 
 /**
@@ -37,8 +29,8 @@ export function buildTour(
   robot?: Point,
 ): DispatchWaypoint[] | undefined {
   const site = { name: "", nodes, links };
-  const pickId = resolveNodeId(site, pickup);
-  const dropId = resolveNodeId(site, drop);
+  const pickId = entryNode(site, pickup);
+  const dropId = entryNode(site, drop);
   const startId = robot ? nearestNode(site, robot.x, robot.y) : pickId;
   if (!pickId || !dropId || !startId) return undefined;
   const toPickup = shortestPath(site, startId, pickId);
