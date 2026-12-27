@@ -1,3 +1,4 @@
+import { findStation } from "@fleet-manager/core";
 import type { NodeActionAttachment, Site } from "@fleet-manager/core";
 import {
   DROP_TROLLEY,
@@ -38,7 +39,7 @@ function facing(site: Site, entry: string | undefined, x: number, y: number, the
 
 /** Station stance (the triangle the robot drives to) for a role, if posed. */
 function stanceFor(site: Site, stationId: string, role: "pickup" | "dropoff"): Stance | undefined {
-  const loc = (site.locations ?? []).find((l) => l.id === stationId);
+  const loc = findStation(site, stationId);
   const pose = loc === undefined ? undefined : role === "pickup" ? loc.pickPose : loc.dropPose;
   if (!loc || !pose || !Number.isFinite(pose.x) || !Number.isFinite(pose.y)) return undefined;
   return {
@@ -87,7 +88,7 @@ export function stationDock(site: Site, stationId: string): StationDock | undefi
 
 /** Entry graph node a station's tour arrives at, if it has one. */
 export function stationEntry(site: Site, stationId: string): string | undefined {
-  return (site.locations ?? []).find((l) => l.id === stationId)?.entry;
+  return findStation(site, stationId)?.entry;
 }
 
 /** The station's entry node, when it is posed for the role. */
