@@ -11,6 +11,18 @@ export async function testUser(username: string, password: string, sites: string
 
 type PostFn = (path: string, body: unknown) => Promise<Response>;
 
+/** POST JSON straight into an app, no socket. */
+export const appPost =
+  (app: { handle(request: Request): Promise<Response> }) =>
+  (path: string, body: unknown, token?: string): Promise<Response> =>
+    app.handle(
+      new Request(`http://localhost${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        body: JSON.stringify(body),
+      }),
+    );
+
 /** Full HTTP login dance against a test server. Returns the token. */
 export async function testLogin(post: PostFn, username: string, password: string): Promise<string> {
   const { client } = testSrp;

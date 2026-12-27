@@ -2,7 +2,7 @@ import { describe, expect, spyOn, test } from "bun:test";
 import { Auth } from "../src/auth.js";
 import { buildApp } from "../src/serve.js";
 import type { SiteContext } from "../src/serve.js";
-import { testLogin, testSrp, testUser } from "./helpers.js";
+import { appPost, testLogin, testSrp, testUser } from "./helpers.js";
 
 /** Just enough of a site for the cancel route; its fleet fails like a broker outage. */
 function brokenSite(): SiteContext {
@@ -22,17 +22,9 @@ async function setup() {
   const auth = new Auth([user], { srp: testSrp });
   const app = buildApp(auth, new Map([["coalescent", brokenSite()]]));
   const statuses: number[] = [];
+  const send = appPost(app);
   const post = async (path: string, body: unknown, token?: string) => {
-    const res = await app.handle(
-      new Request(`http://localhost${path}`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify(body),
-      }),
-    );
+    const res = await send(path, body, token);
     statuses.push(res.status);
     return res;
   };

@@ -3,7 +3,7 @@ import { Auth } from "../src/auth.js";
 import { buildApp } from "../src/serve.js";
 import type { SiteContext } from "../src/serve.js";
 import { MemorySessionStore } from "../src/sessions.js";
-import { testLogin, testSrp, testUser } from "./helpers.js";
+import { appPost, testLogin, testSrp, testUser } from "./helpers.js";
 
 /** Just enough of a site for the locks stream. */
 function lockSite(): SiteContext {
@@ -27,14 +27,7 @@ async function setup() {
   const store = new FlakyStore();
   const auth = new Auth([await testUser("sse@cmr", "s3cret", ["coalescent"])], { srp: testSrp, store });
   const app = buildApp(auth, new Map([["coalescent", lockSite()]]), { streamHeartbeatMs: 20 });
-  const post = (path: string, body: unknown) =>
-    app.handle(
-      new Request(`http://localhost${path}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      }),
-    );
+  const post = appPost(app);
   const token = await testLogin(post, "sse@cmr", "s3cret");
   const res = await app.handle(
     new Request(`http://localhost/api/sites/coalescent/locks/stream?token=${encodeURIComponent(token)}`),

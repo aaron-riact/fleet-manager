@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { Auth } from "../src/auth.js";
 import { buildApp } from "../src/serve.js";
 import type { SiteContext } from "../src/serve.js";
-import { testLogin, testSrp, testUser } from "./helpers.js";
+import { appPost, testLogin, testSrp, testUser } from "./helpers.js";
 
 /** Just enough of a site for the orders route, with a robot in a given state. */
 function siteWith(state: { busy: boolean; parking: boolean }) {
@@ -26,14 +26,7 @@ async function setup(state: { busy: boolean; parking: boolean }) {
   const auth = new Auth([await testUser("ops@cmr", "s3cret", ["coalescent"])], { srp: testSrp });
   const { ctx, dispatched } = siteWith(state);
   const app = buildApp(auth, new Map([["coalescent", ctx]]));
-  const post = (path: string, body: unknown, token?: string) =>
-    app.handle(
-      new Request(`http://localhost${path}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-        body: JSON.stringify(body),
-      }),
-    );
+  const post = appPost(app);
   const token = await testLogin(post, "ops@cmr", "s3cret");
   const order = { serialNumber: "serena-1", waypoints: [{ nodeId: "a", x: 0, y: 0 }] };
   return { send: () => post("/api/sites/coalescent/orders", order, token), dispatched };
